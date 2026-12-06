@@ -1,39 +1,41 @@
 {
-  "version": 1,
+  "schema": 2,
+  "updated_at": "2026-12-06",
   "tracks": {
     "nx2apple": {
-      "label": "NX2Apple Patched",
-      "upstream": {
-        "repo": "LNPANDY/NX2Apple",
-        "branch": "main"
+      "label": "NX2Apple Patched (iPhone 15 Pro / M1+ Metal 4)",
+      "repository": "LNPANDY/NX2Apple",
+      "branch": "main",
+      "workflow_pins": {
+        "nx2apple": "24acbf9b3af75c9d5b43738b703d0a955b9166a6",
+        "controls": "24acbf9b3af75c9d5b43738b703d0a955b9166a6"
       },
-      "workflows": {
-        "generic": "3739300556114bcb51937a62c7392464b1196939",
-        "controls": "4ab27a53ccb25545fc72dde841320ce5010c399d"
+      "upstream_nxnative_pin": {
+        "nx2apple": "100a5f2fe9e5c627a929e80f68203f91e78d5f1d",
+        "controls": "100a5f2fe9e5c627a929e80f68203f91e78d5f1d"
       },
-      "notes": "Generic and Controls intentionally pin different audited revisions."
+      "tracking_policy": "daily_candidate_pr_manual_merge",
+      "notes": "Primary iPhone 15 Pro+ / Apple Silicon Metal 4 engine with fork patch queue and in-game Touch Controls Layout Editor."
     },
     "standard": {
-      "label": "Standard nxnative",
-      "upstream": {
-        "repo": "seedds/nxnative",
-        "branch": "main"
+      "label": "Standard Upstream (seedds/nxnative)",
+      "repository": "seedds/nxnative",
+      "branch": "main",
+      "workflow_pins": {
+        "standard": "1005f7ef3825ab3bd51bad38c85ca85f315f095a"
       },
-      "workflows": {
-        "generic": "20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a",
-        "controls": "20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a"
-      }
+      "tracking_policy": "daily_candidate_pr_manual_merge",
+      "notes": "Upstream reference engine without fork patch queue."
     },
-    "a12z-legacy": {
-      "label": "Metal 3 + BC fallback (A12Z / legacy)",
-      "upstream": {
-        "repo": "widmonstertony/nxnative",
-        "branch": "ios16-ios17-compat"
+    "compat": {
+      "label": "Compat (iOS 16/17 Classic Metal 3 + BC fallback & iOS 26)",
+      "repository": "widmonstertony/nxnative",
+      "branch": "ios16-ios17-compat",
+      "workflow_pins": {
+        "compat": "117bfe2bc5e858e1d6d9f899b84b7600577c565d"
       },
-      "workflows": {
-        "generic": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14",
-        "controls": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14"
-      }
+      "tracking_policy": "daily_candidate_pr_manual_merge",
+      "notes": "Older-device compatibility engine supporting iOS/iPadOS 16.1 & 17.0 Classic Metal 3 + BC fallback (A12Z / M1 / M2 / iPhone 15 or older) and iOS 26 Metal 4."
     }
   }
 }

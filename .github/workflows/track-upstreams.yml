@@ -1,12 +1,12 @@
-name: Track upstream pins
+name: Track Upstream Engines
 
 on:
   schedule:
-    - cron: '17 8 * * *'
+    - cron: "15 6 * * *"
   workflow_dispatch:
     inputs:
       track:
-        description: "Engine track to check/update"
+        description: "Engine track to check (or 'all' for all 4 workflow slots)"
         required: true
         type: choice
         default: "all"
@@ -14,210 +14,144 @@ on:
           - "all"
           - "nx2apple"
           - "standard"
-          - "a12z-legacy"
-      workflow:
-        description: "Workflow slot to check/update"
-        required: true
-        type: choice
-        default: "all"
-        options:
-          - "all"
-          - "generic"
-          - "controls"
-      dry_run:
-        description: "Report upstream drift without writing branches or opening PRs"
+          - "compat"
+      slot:
+        description: "Workflow slot when checking nx2apple ('nx2apple' or 'controls')"
         required: false
-        type: boolean
-        default: false
+        type: choice
+        default: "nx2apple"
+        options:
+          - "nx2apple"
+          - "controls"
+      target_sha:
+        description: "Optional explicit 40-char commit SHA (single-track dispatch only)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
   pull-requests: write
 
 jobs:
-  prep:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.slots.outputs.matrix }}
-      dry_run: ${{ steps.slots.outputs.dry_run }}
-    steps:
-      - name: Expand (track, workflow) slot matrix
-        id: slots
-        env:
-          INPUT_TRACK: ${{ inputs.track || 'all' }}
-          INPUT_WORKFLOW: ${{ inputs.workflow || 'all' }}
-          INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-
-          all_tracks = ["nx2apple", "standard", "a12z-legacy"]
-          all_workflows = ["generic", "controls"]
-
-          req_track = os.environ.get("INPUT_TRACK") or "all"
-          req_wf = os.environ.get("INPUT_WORKFLOW") or "all"
-          dry_raw = (os.environ.get("INPUT_DRY_RUN") or "false").strip().lower()
-          dry_run = "true" if dry_raw == "true" else "false"
-
-          tracks = all_tracks if req_track == "all" else [req_track]
-          workflows = all_workflows if req_wf == "all" else [req_wf]
-
-          include = [
-              {"track": t, "workflow": w}
-              for t in tracks
-              for w in workflows
-          ]
-          matrix_json = json.dumps({"include": include}, separators=(",", ":"))
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"matrix={matrix_json}\n")
-              out.write(f"dry_run={dry_run}\n")
-          print(f"Expanded {len(include)} slot(s): {matrix_json} (dry_run={dry_run})")
-          PY
-
-  track-slot:
-    needs: prep
-    runs-on: ubuntu-latest
+  check-and-propose:
+    name: Check ${{ matrix.track }} (${{ matrix.slot }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'schedule' ||
+      inputs.track == 'all' ||
+      (inputs.track == matrix.track && (matrix.track != 'nx2apple' || inputs.slot == matrix.slot))
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.prep.outputs.matrix) }}
+      matrix:
+        include:
+          - track: nx2apple
+            slot: nx2apple
+          - track: nx2apple
+            slot: controls
+          - track: standard
+            slot: standard
+          - track: compat
+            slot: compat
+
     steps:
-      - name: Check out target branch
+      - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.ref }}
-          token: ${{ secrets.UPSTREAM_TRACKER_TOKEN }}
           fetch-depth: 0
-          persist-credentials: true
 
-      - name: Resolve upstream HEAD and prepare bot branch
-        id: resolve
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Check upstream and stage candidate pin
+        id: track
         env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_TRACKER_TOKEN }}
-          SLOT_TRACK: ${{ matrix.track }}
-          SLOT_WORKFLOW: ${{ matrix.workflow }}
-          DRY_RUN: ${{ needs.prep.outputs.dry_run }}
-        run: |
-          set -euo pipefail
-          if [[ "$DRY_RUN" != "true" && -z "${GH_TOKEN:-}" ]]; then
-            echo "::error::UPSTREAM_TRACKER_TOKEN secret is required for non-dry-run tracking."
-            exit 1
-          fi
-          read -r UPSTREAM_REPO UPSTREAM_BRANCH CURRENT_PIN < <(
-            python3 - <<'PY'
-          import json, os
-          m = json.load(open("manifests/engines.json", encoding="utf-8"))
-          t = m["tracks"][os.environ["SLOT_TRACK"]]
-          print(
-              t["upstream"]["repo"],
-              t["upstream"]["branch"],
-              t["workflows"][os.environ["SLOT_WORKFLOW"]],
-          )
-          PY
-          )
-          UPSTREAM_SHA="$(gh api "repos/${UPSTREAM_REPO}/commits/${UPSTREAM_BRANCH}" --jq '.sha')"
-          [[ "$UPSTREAM_SHA" =~ ^[0-9a-f]{40}$ ]]
-          SHA12="${UPSTREAM_SHA:0:12}"
-          BOT_BRANCH="automation/${SLOT_TRACK}-${SLOT_WORKFLOW}-${SHA12}"
-
-          {
-            echo "upstream_repo=$UPSTREAM_REPO"
-            echo "upstream_branch=$UPSTREAM_BRANCH"
-            echo "current_pin=$CURRENT_PIN"
-            echo "upstream_sha=$UPSTREAM_SHA"
-            echo "sha12=$SHA12"
-            echo "bot_branch=$BOT_BRANCH"
-          } >> "$GITHUB_OUTPUT"
-
-          if [[ "$DRY_RUN" != "true" ]]; then
-            if git ls-remote --exit-code --heads origin "$BOT_BRANCH" >/dev/null 2>&1; then
-              echo "Existing remote branch found: $BOT_BRANCH — checking it out."
-              git fetch origin "$BOT_BRANCH"
-              git checkout -B "$BOT_BRANCH" "origin/$BOT_BRANCH"
-            else
-              git checkout -b "$BOT_BRANCH"
-            fi
-          fi
-
-      - name: Run single-slot upstream tracker
-        env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_TRACKER_TOKEN }}
-          SLOT_TRACK: ${{ matrix.track }}
-          SLOT_WORKFLOW: ${{ matrix.workflow }}
-          UPSTREAM_SHA: ${{ steps.resolve.outputs.upstream_sha }}
-          DRY_RUN: ${{ needs.prep.outputs.dry_run }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRACK: ${{ matrix.track }}
+          SLOT: ${{ matrix.slot }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TRACK: ${{ inputs.track }}
         run: |
           set -euo pipefail
           EXTRA_ARGS=()
-          if [[ "$DRY_RUN" == "true" ]]; then
-            EXTRA_ARGS+=(--dry-run)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_TRACK" != "all" && -n "${TARGET_SHA// /}" ]]; then
+            EXTRA_ARGS+=(--target-sha "$TARGET_SHA")
           fi
           python3 tools/track_upstream.py \
-            --track "$SLOT_TRACK" \
-            --workflow "$SLOT_WORKFLOW" \
-            --upstream-sha "$UPSTREAM_SHA" \
-            "${EXTRA_ARGS[@]}"
+            --track "$TRACK" \
+            --slot "$SLOT" \
+            "${EXTRA_ARGS[@]}" \
+            --write
 
-      - name: Commit, push candidate branch, and open PR if changed
-        if: needs.prep.outputs.dry_run != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.UPSTREAM_TRACKER_TOKEN }}
-          BASE_BRANCH: ${{ github.ref_name }}
-          SLOT_TRACK: ${{ matrix.track }}
-          SLOT_WORKFLOW: ${{ matrix.workflow }}
-          UPSTREAM_REPO: ${{ steps.resolve.outputs.upstream_repo }}
-          UPSTREAM_BRANCH: ${{ steps.resolve.outputs.upstream_branch }}
-          CURRENT_PIN: ${{ steps.resolve.outputs.current_pin }}
-          UPSTREAM_SHA: ${{ steps.resolve.outputs.upstream_sha }}
-          SHA12: ${{ steps.resolve.outputs.sha12 }}
-          BOT_BRANCH: ${{ steps.resolve.outputs.bot_branch }}
+      - name: Validate candidate with L0 preflight
+        if: steps.track.outputs.changed == 'true'
         run: |
-          set -euo pipefail
-          if ! git diff --quiet -- manifests/engines.json .github/workflows/generic-ipa-builder.yml .github/workflows/controls-editor.yml; then
-            python3 -m pip install --quiet PyYAML==6.0.2
-            python3 tools/preflight.py
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add manifests/engines.json .github/workflows/generic-ipa-builder.yml .github/workflows/controls-editor.yml
-            git commit -m "chore(pins): candidate ${SLOT_TRACK}/${SLOT_WORKFLOW} -> ${SHA12}"
-            git push -u origin "$BOT_BRANCH"
-          else
-            if ! git ls-remote --exit-code --heads origin "$BOT_BRANCH" >/dev/null 2>&1; then
-              echo "Slot ${SLOT_TRACK}/${SLOT_WORKFLOW} is already at ${UPSTREAM_SHA}; nothing to propose."
-              exit 0
-            fi
-            echo "Remote branch ${BOT_BRANCH} already contains the candidate update."
+          python3 tools/preflight.py
+          if [[ "${{ matrix.track }}" == "nx2apple" ]]; then
+            echo "Verifying Touch Controls Editor patch clean applicability on new NX2Apple pin..."
+            git clone --depth=1 "https://github.com/LNPANDY/NX2Apple.git" /tmp/nx2-verify
+            git -C /tmp/nx2-verify checkout -q "${{ steps.track.outputs.new_sha }}"
+            (cd /tmp/nx2-verify && python3 tools/engine.py sync)
+            python3 tools/apply_touch_editor.py --engine-dir /tmp/nx2-verify/engine --check
+            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/nx2-verify/engine --no-romfs-hook
+            rm -rf /tmp/nx2-verify
           fi
 
-          EXISTING_PR="$(gh pr list --base "$BASE_BRANCH" --head "$BOT_BRANCH" --state open --json url --jq '.[0].url // empty')"
-          if [[ -n "$EXISTING_PR" ]]; then
-            echo "Candidate PR already open: $EXISTING_PR"
+      - name: Open or update candidate pull request (manual review required)
+        if: steps.track.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRACK: ${{ matrix.track }}
+          SLOT: ${{ matrix.slot }}
+          REPO_UP: ${{ steps.track.outputs.repo }}
+          OLD_SHA: ${{ steps.track.outputs.old_sha }}
+          NEW_SHA: ${{ steps.track.outputs.new_sha }}
+          SHORT_OLD: ${{ steps.track.outputs.short_old }}
+          SHORT_NEW: ${{ steps.track.outputs.short_new }}
+          SUBJECT: ${{ steps.track.outputs.commit_subject }}
+        run: |
+          set -euo pipefail
+          BRANCH="upstream/${TRACK}-${SLOT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add manifests/engines.json .github/workflows/
+          if git diff --cached --quiet; then
+            echo "No staged changes after preflight; skipping PR."
             exit 0
           fi
 
+          TITLE="chore(upstream): bump ${TRACK}/${SLOT} to ${SHORT_NEW}"
+          git commit -m "$TITLE"
+          git push --force-with-lease origin "$BRANCH"
+
           BODY_FILE="$(mktemp)"
-          cat > "$BODY_FILE" <<EOF
-          ## Candidate Upstream Pin Update (Single Slot)
+          cat <<EOF > "$BODY_FILE"
+          ## Candidate Upstream Engine Update
 
-          - **Track:** \`${SLOT_TRACK}\` (\`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\`)
-          - **Workflow slot:** \`${SLOT_WORKFLOW}\`
-          - **Previous pin:** \`${CURRENT_PIN}\`
-          - **Candidate SHA:** \`${UPSTREAM_SHA}\`
+          - **Track**: \`${TRACK}\` (\`${SLOT}\` workflow)
+          - **Upstream repository**: \`${REPO_UP}\`
+          - **Previous pin**: \`${OLD_SHA}\`
+          - **Candidate pin**: \`${NEW_SHA}\`
+          - **Upstream commit subject**: ${SUBJECT}
+          - **Compare**: https://github.com/${REPO_UP}/compare/${OLD_SHA}...${NEW_SHA}
 
-          This automated candidate updates **only** the \`${SLOT_TRACK}\` / \`${SLOT_WORKFLOW}\` pin in \`manifests/engines.json\` and its corresponding workflow checkout \`ref\`. Existing source guards and patch steps are unchanged.
-
-          **Manual review required — human-gated validation checklist (never round up levels):**
-
-          - [ ] **L0 — Preflight:** \`Preflight (L0)\` CI passes on this PR branch (YAML valid, pins synced, secrets/safety clean).
-          - [ ] **L1 — Patch application:** Source-hash guards and inline patch steps verified against \`${SHA12}\` on the \`xcode-27\` runner (update source guards explicitly if upstream touched guarded files).
-          - [ ] **L2 — IPA artifact:** Manual \`workflow_dispatch\` build on branch \`${BOT_BRANCH}\` completes and produces an unsigned IPA artifact.
-          - [ ] **L3 — Device test:** Unsigned IPA installed and verified on target hardware before merging to \`${BASE_BRANCH}\`.
+          ### Validation Policy
+          1. **L0 Preflight**: Verified automatically on this PR (including \`apply_touch_editor.py --check\` and \`apply_pocket_upgrades.py\` on \`nx2apple\`).
+          2. **Manual Build / Device Check**: Before merging, dispatch a Survey or Build run from branch \`${BRANCH}\` if shader toolchain or host patches changed.
+          3. **Manual review**: Merge manually once satisfied.
           EOF
 
-          PR_URL="$(gh pr create \
-            --base "$BASE_BRANCH" \
-            --head "$BOT_BRANCH" \
-            --title "Candidate pin: ${SLOT_TRACK} (${SLOT_WORKFLOW}) -> ${SHA12}" \
-            --body-file "$BODY_FILE")"
-          echo "Opened candidate PR: $PR_URL"
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$EXISTING_PR" ]]; then
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+            echo "Updated existing candidate PR #${EXISTING_PR}."
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+          fi
+          rm -f "$BODY_FILE"

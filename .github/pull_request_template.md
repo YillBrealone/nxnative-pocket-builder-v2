@@ -1,27 +1,12 @@
 ## Summary
 
-- **Target slot(s) / scope:** <!-- e.g. nx2apple/generic, docs, tooling -->
-- **Change summary:** <!-- What changed and why -->
+- **Affected workflow(s) / track(s)**: (`nx2apple`, `controls`, `standard`, `compat`, `tools/`, or `docs/`)
+- **What changed**:
 
-## Validation Level Reached (Never Round Up)
+## Verification Checklist
 
-Check **only** the validation levels actually completed and evidenced for every affected `(track, workflow)` slot:
-
-- [ ] **L0 — Preflight (`tools/preflight.py`):** YAML valid, `manifests/engines.json` pins match inline workflow `repository:` + `ref:` pins, secret allowlist clean, no auto-merge or key material.
-- [ ] **L1 — Patch application:** Source-hash guards and inline patch steps verified cleanly against the pinned engine source tree.
-- [ ] **L2 — IPA artifact:** Manual `workflow_dispatch` build on `xcode-27` Mac runner completed with configured secrets and produced an unsigned `.ipa` artifact (link run URL below).
-- [ ] **L3 — Device verification:** Unsigned `.ipa` installed and tested on physical target iPhone/iPad hardware.
-
-**Evidence / Actions run URL(s):**
-- L0:
-- L1:
-- L2:
-- L3:
-
-## Safety & Repository Hygiene Checklist
-
-- [ ] No keys (`prod.keys`), game dumps, private URLs, or PEM/cryptographic secret keys committed.
-- [ ] Only allowlisted secrets referenced (`Keys_URL`, `Game_URL`, `Update_URL`, `DLC_URL`, `UPSTREAM_TRACKER_TOKEN`).
-- [ ] Source-hash guards were **not** weakened or bypassed to force a green build.
-- [ ] No unattended merge commands introduced in workflows (human review required before merge).
-- [ ] Validation ledger in `README.md` / `docs/MIGRATION.md` reflects only verified levels (never rounded up).
+- [ ] `python3 tools/preflight.py` passes locally and in CI (`Preflight (L0)`).
+- [ ] All GitHub Action `uses:` references remain pinned to 40-character commit SHAs.
+- [ ] `manifests/engines.json` and `.github/workflows/*.yml` `ref:` pins match.
+- [ ] No `prod.keys`, certificates, private URLs, or game packages are included.
+- [ ] If Touch Controls Editor or host patches changed: verified `tools/apply_touch_editor.py` and `tools/apply_pocket_upgrades.py` cleanly against target engine tree(s).
