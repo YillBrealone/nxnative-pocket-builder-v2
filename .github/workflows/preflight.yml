@@ -1,0 +1,41 @@
+name: Preflight (L0)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install PyYAML==6.0.2
+
+      - name: Run L0 preflight checks
+        run: python3 tools/preflight.py
+
+      - name: Self-test upstream tracker against current nx2apple/generic pin
+        run: |
+          set -euo pipefail
+          CURRENT_PIN="$(python3 -c "import json; print(json.load(open('manifests/engines.json'))['tracks']['nx2apple']['workflows']['generic'])")"
+          python3 tools/track_upstream.py \
+            --track nx2apple \
+            --workflow generic \
+            --upstream-sha "$CURRENT_PIN"
+          git diff --exit-code -- manifests/engines.json .github/workflows/

@@ -1,0 +1,35 @@
+# Build outputs and archives
+*.ipa
+*.app
+*.dSYM.zip
+*.xcarchive
+*.img
+
+# Game packages and archive dumps (never commit)
+*.nsp
+*.nsz
+*.xci
+*.xcz
+*.nup
+*.nca
+*.tik
+*.cert
+*.rar
+*.7z
+
+# Keys, secrets, and local environment files (never commit)
+prod.keys
+title.keys
+*.keys
+*.pem
+*.p12
+*.mobileprovision
+.env
+.env.*
+
+# Python / OS / scratch artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store
