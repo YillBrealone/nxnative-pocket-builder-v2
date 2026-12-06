@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "tracks": {
+    "nx2apple": {
+      "label": "NX2Apple Patched",
+      "upstream": {
+        "repo": "LNPANDY/NX2Apple",
+        "branch": "main"
+      },
+      "workflows": {
+        "generic": "3739300556114bcb51937a62c7392464b1196939",
+        "controls": "4ab27a53ccb25545fc72dde841320ce5010c399d"
+      },
+      "notes": "Generic and Controls intentionally pin different audited revisions."
+    },
+    "standard": {
+      "label": "Standard nxnative",
+      "upstream": {
+        "repo": "seedds/nxnative",
+        "branch": "main"
+      },
+      "workflows": {
+        "generic": "20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a",
+        "controls": "20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a"
+      }
+    },
+    "a12z-legacy": {
+      "label": "Metal 3 + BC fallback (A12Z / legacy)",
+      "upstream": {
+        "repo": "widmonstertony/nxnative",
+        "branch": "ios16-ios17-compat"
+      },
+      "workflows": {
+        "generic": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14",
+        "controls": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14"
+      }
+    }
+  }
+}
