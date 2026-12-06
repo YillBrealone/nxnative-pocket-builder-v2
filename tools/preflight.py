@@ -207,11 +207,11 @@ def check_workflows(manifest: dict, errors: list[str]) -> None:
             if forbidden in text:
                 errors.append(f"{wf.name}: forbidden auto-merge token '{forbidden}' found")
 
-        # Job-level `if:` (2-4 spaces indent) cannot reference `inputs.` on non-dispatch events; require `github.event.inputs.`
+        # Job-level `if:` (4 spaces indent) cannot reference `inputs.` or `matrix.` in GitHub Actions
         for m in re.finditer(r"^ {4}if:([\s\S]*?)(?=\n {4}[a-z-]+:|\Z)", text, re.M):
-            if re.search(r"(?<![.\w])inputs\.", m.group(1)):
+            if re.search(r"(?<![.\w])(inputs|matrix)\.", m.group(1)):
                 errors.append(
-                    f"{wf.name}: job-level `if:` must use `github.event.inputs.` instead of `inputs.`"
+                    f"{wf.name}: job-level `if:` cannot reference `inputs.` or `matrix.` directly"
                 )
 
     for slot, wf_path in WORKFLOW_SLOT_FILES.items():
