@@ -38,10 +38,6 @@ jobs:
     name: Check ${{ matrix.track }} (${{ matrix.slot }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    if: >-
-      github.event_name == 'schedule' ||
-      github.event.inputs.track == 'all' ||
-      (github.event.inputs.track == matrix.track && (matrix.track != 'nx2apple' || github.event.inputs.slot == matrix.slot))
     strategy:
       fail-fast: false
       matrix:
@@ -56,18 +52,39 @@ jobs:
             slot: compat
 
     steps:
+      - name: Check whether this slot was selected
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TRACK: ${{ inputs.track }}
+          INPUT_SLOT: ${{ inputs.slot }}
+          MATRIX_TRACK: ${{ matrix.track }}
+          MATRIX_SLOT: ${{ matrix.slot }}
+        run: |
+          if [[ "$EVENT_NAME" == "schedule" || "$INPUT_TRACK" == "all" ]]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$INPUT_TRACK" == "$MATRIX_TRACK" && ( "$MATRIX_TRACK" != "nx2apple" || "$INPUT_SLOT" == "$MATRIX_SLOT" ) ]]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "selected=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ${MATRIX_TRACK}/${MATRIX_SLOT} (not selected by dispatch inputs)."
+          fi
+
       - name: Checkout repository
+        if: steps.filter.outputs.selected == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        if: steps.filter.outputs.selected == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
 
       - name: Check upstream and stage candidate pin
         id: track
+        if: steps.filter.outputs.selected == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TRACK: ${{ matrix.track }}
