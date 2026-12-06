@@ -40,8 +40,8 @@ jobs:
     timeout-minutes: 10
     if: >-
       github.event_name == 'schedule' ||
-      inputs.track == 'all' ||
-      (inputs.track == matrix.track && (matrix.track != 'nx2apple' || inputs.slot == matrix.slot))
+      github.event.inputs.track == 'all' ||
+      (github.event.inputs.track == matrix.track && (matrix.track != 'nx2apple' || github.event.inputs.slot == matrix.slot))
     strategy:
       fail-fast: false
       matrix:
