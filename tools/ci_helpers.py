@@ -1,0 +1,622 @@
+#!/usr/bin/env python3
+"""Shared CI build, cache, GoFile upload, IPA inspection, and log-redaction helpers.
+
+Subcommands:
+- `smoke`: Early dependency & shader-tool verification before downloading game files
+- `record-env`: Write version-only `nxnative-build-environment.json` & candidate constraints
+- `prebuild-summary`: Write pre-build package, disk-space, and privacy summary
+- `shader-hash`: Compute deterministic SHA-256 cache key over engine + toolchain + packages
+- `stage-shader-cache`: Copy safe compiled iOS shader outputs (`ios`, `cache`, `pso_pairs.tsv`)
+- `verify-romfs-handoff`: Validate `nxnative-romfs-handoff.json` and export `ROMFS_IMAGE_PATH`
+- `inspect-ipa`: Verify IPA structure, compute SHA-256, and append installation notes to summary
+- `upload-gofile`: Upload an IPA or separate `RomFS.img` to an expiring (~5h) GoFile guest folder
+- `redact-logs`: Scrub URLs, IDs, and `prod.keys` values from engine build/survey text logs
+- `export-classic-compat`: Export `widmonstertony/nxnative` classic iOS 16/17 tree (Python 3.11+ safe)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.request import Request, urlopen
+import zipfile
+
+
+def append_summary(text: str) -> None:
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(text)
+
+
+def append_env(key: str, val: str) -> None:
+    github_env = os.environ.get("GITHUB_ENV")
+    if github_env:
+        with open(github_env, "a", encoding="utf-8") as f:
+            f.write(f"{key}={val}\n")
+
+
+def cmd_smoke(args: argparse.Namespace) -> None:
+    engine_dir = args.engine_dir.resolve()
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Python 3.11 or newer is required")
+
+    for cmd_name in ("xcodegen", "zstd", "glslangValidator", "unar", "gdown", "nsz"):
+        if shutil.which(cmd_name) is None:
+            raise RuntimeError(f"Required CLI utility missing from PATH: {cmd_name}")
+
+    for mod_name in ("lz4.block", "capstone", "fontTools", "gdown", "nsz"):
+        __import__(mod_name)
+
+    import capstone
+    import lz4.block
+
+    cs = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+    if next(cs.disasm(bytes.fromhex("c0035fd6"), 0)).mnemonic != "ret":
+        raise RuntimeError("Capstone ARM64 disassembly smoke test failed")
+    sample = b"NxNative Pocket Builder smoke test" * 4
+    if lz4.block.decompress(lz4.block.compress(sample)) != sample:
+        raise RuntimeError("lz4 round-trip smoke test failed")
+
+    for sdk in ("macosx", "iphoneos"):
+        r = subprocess.run(["xcrun", "--sdk", sdk, "metal", "--version"], capture_output=True, text=True)
+        line = (r.stdout.splitlines() or [""])[0]
+        if r.returncode != 0 or not line.startswith("Apple metal version "):
+            raise RuntimeError(f"Metal compiler unavailable for SDK {sdk}: {line or r.stderr.strip()}")
+        print(f"Metal ({sdk}): {line}")
+
+    lock_file = engine_dir / "dm/gfx/tools/dmsh_chain.lock"
+    tool_lock = engine_dir / "dm/gfx/tools/tool_lock.py"
+    if lock_file.is_file() and tool_lock.is_file():
+        probe_code = (
+            "import json, sys; sys.path.insert(0, sys.argv[1]); import tool_lock; "
+            "print(json.dumps({'actual': tool_lock.tools_now(check_metal=True), "
+            "'source': tool_lock.xlate_source_sha()}))"
+        )
+        res = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", probe_code, str((engine_dir / "dm/gfx/tools").resolve())],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Shader tool check failed: {res.stderr.strip()}")
+        data = json.loads(res.stdout.strip())
+        want = {
+            l.split("\t", 1)[0]: l.split("\t", 1)[1]
+            for l in lock_file.read_text(encoding="utf-8").splitlines()
+            if "\t" in l and not l.startswith("#")
+        }
+        actual = data["actual"]
+        for k, expected in want.items():
+            if k.startswith("metal_"):
+                continue
+            if actual.get(k) != expected:
+                raise RuntimeError(f"Bundled shader tool {k} mismatch: lock={expected}, actual={actual.get(k)}")
+        if actual.get("xlate_source") != data["source"]:
+            raise RuntimeError("Translator embedded source digest does not match in-repo C# source")
+        metal_exact = all(actual.get(k) == want.get(k) for k in ("metal_macosx", "metal_iphoneos"))
+        append_summary(
+            "## Early toolchain checks\n"
+            f"- Engine track: `{args.track_label}`\n"
+            "- Python libraries, compression, ARM64 disassembly, and macOS/iOS Metal SDKs verified.\n"
+            "- Bundled shader translator & SPIRV-Cross verified against `dmsh_chain.lock`.\n"
+            f"- Runner Metal matches upstream lock verbatim: **{'yes' if metal_exact else 'updated for runner Xcode'}**.\n\n"
+        )
+    print("Early toolchain and dependency checks passed.")
+
+
+def cmd_record_env(args: argparse.Namespace) -> None:
+    rt = Path(os.environ["RUNNER_TEMP"]).resolve()
+
+    def probe(argv: list[str]) -> str:
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=45)
+            return r.stdout.strip() if r.returncode == 0 else ""
+        except OSError:
+            return ""
+
+    packages = {}
+    for dist in importlib.metadata.distributions():
+        name = dist.metadata.get("Name", "")
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name):
+            packages[name] = dist.version
+
+    brew = {}
+    for line in probe(["brew", "list", "--formula", "--versions"]).splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            brew[parts[0]] = parts[1:]
+
+    record = {
+        "schema": 2,
+        "track": args.track_label,
+        "run_id": os.environ.get("GITHUB_RUN_ID", "unknown"),
+        "workflow_revision": os.environ.get("WORKFLOW_REV", "unknown"),
+        "engine_revision": os.environ.get("ENGINE_REV", "unknown"),
+        "nx2_upstream_pin": os.environ.get("NX2_UPSTREAM_PIN", ""),
+        "python": platform.python_version(),
+        "macos": platform.mac_ver()[0],
+        "architecture": platform.machine(),
+        "xcode": probe(["xcodebuild", "-version"]).splitlines()[:2],
+        "iphoneos_sdk": probe(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"]),
+        "metal_iphoneos": (probe(["xcrun", "-sdk", "iphoneos", "metal", "--version"]).splitlines() or [""])[0],
+        "dotnet_sdk": probe(["dotnet", "--version"]),
+        "python_packages": dict(sorted(packages.items())),
+        "homebrew_formulae": dict(sorted(brew.items())),
+    }
+    (rt / "nxnative-build-environment.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    print("Recorded version-only build environment metadata.")
+
+
+def cmd_prebuild_summary(args: argparse.Namespace) -> None:
+    rt = Path(os.environ["RUNNER_TEMP"]).resolve()
+    game_dir = rt / "GameFiles"
+    packages = sorted(
+        p for p in game_dir.iterdir() if p.is_file() and p.suffix.lower() in {".nsp", ".xci", ".nsz", ".xcz", ".nup"}
+    )
+    total_gb = sum(p.stat().st_size for p in packages) / 1e9
+    free_gb = shutil.disk_usage(rt).free / 1e9
+    tid = os.environ.get("DETECTED_TITLE_ID", "unknown")
+    profile = os.environ.get("DM_GAME", "DEFAULT")
+    lines = [
+        "## Pre-build summary",
+        f"- Engine workflow: **{args.track_label}** (`{os.environ.get('ENGINE_REV', 'unknown')[:12]}`)",
+        f"- Title ID: `{tid}` | Profile: `{profile}`",
+        f"- Prepared packages: {len(packages)} ({total_gb:.2f} GB) | Free runner disk: {free_gb:.2f} GB",
+        f"- Build mode: `{args.build_mode}` | RomFS mode: `{args.romfs_mode}` | Shader cache: `{'on' if args.shader_cache == 'true' else 'off'}`",
+    ]
+    if os.environ.get("NX2_UPSTREAM_PIN"):
+        lines.append(f"- NX2Apple upstream base: `{os.environ['NX2_UPSTREAM_PIN'][:12]}`")
+    if args.controls_editor == "true":
+        lines.append("- Touch Controls Layout Editor: **enabled** (`Edit Touch Layout...` available in the in-game menu)")
+    lines.append(
+        "- Privacy note: Bundled IPAs and separate RomFS artifacts contain your game data. "
+        "Set repository variable `GOFILE_UPLOAD=false` to disable external GoFile mirrors.\n\n"
+    )
+    append_summary("\n".join(lines))
+
+
+def cmd_shader_hash(args: argparse.Namespace) -> None:
+    engine_dir = args.engine_dir.resolve()
+    game_dir = args.game_dir.resolve()
+    h = hashlib.sha256()
+
+    def add(label: str, data: bytes) -> None:
+        b = label.encode("utf-8")
+        h.update(len(b).to_bytes(4, "big") + b + len(data).to_bytes(8, "big") + data)
+
+    def add_file(path: Path, label: str) -> None:
+        fh = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
+                fh.update(chunk)
+        add(label, fh.digest())
+
+    for key in ("ENGINE_REV", "WORKFLOW_REV", "NX2_UPSTREAM_PIN", "DETECTED_TITLE_ID", "DM_GAME"):
+        add(key, os.environ.get(key, "").encode("utf-8"))
+    add("track", args.track_label.encode("utf-8"))
+    add("extra", args.extra_key.encode("utf-8"))
+
+    for cmd in (
+        ["xcodebuild", "-version"],
+        ["xcrun", "-sdk", "iphoneos", "metal", "--version"],
+        ["spirv-cross", "--version"],
+        ["glslangValidator", "--version"],
+    ):
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            add(" ".join(cmd), r.stdout)
+        except OSError:
+            add(" ".join(cmd), b"missing")
+
+    for sub in ("dm/gfx", "dm/games", "scripts"):
+        root = engine_dir / sub
+        if not root.is_dir():
+            continue
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                add_file(p, str(p.relative_to(engine_dir)))
+
+    pkgs = sorted(p for p in game_dir.iterdir() if p.is_file() and p.suffix.lower() in {".nsp", ".xci", ".nup"})
+    if not pkgs:
+        raise RuntimeError("No prepared packages found to fingerprint shader cache")
+    for p in pkgs:
+        add_file(p, f"pkg/{p.name}")
+
+    digest = h.hexdigest()
+    append_env("SHADER_CACHE_HASH", digest)
+    print(f"Computed deterministic shader cache key: {digest[:16]}...")
+
+
+def cmd_stage_shader_cache(args: argparse.Namespace) -> None:
+    src = args.shader_dir.resolve()
+    dst = args.cache_dir.resolve()
+    if not src.is_dir():
+        print("No shader build directory found to cache.")
+        return
+    shutil.rmtree(dst, ignore_errors=True)
+    (dst / "shader").mkdir(parents=True, exist_ok=True)
+    blocked = {"prod.keys", "keys.txt", "env.txt"}
+
+    def safe_copy(s: Path, d: Path) -> None:
+        if s.is_symlink() or s.name.lower() in blocked or s.suffix.lower() in {".p12", ".pfx"}:
+            return
+        if s.is_dir():
+            d.mkdir(parents=True, exist_ok=True)
+            for child in s.iterdir():
+                safe_copy(child, d / child.name)
+        elif s.is_file():
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(s, d)
+
+    for sub in ("ios", "cache", "legacy-renderer", "pso_pairs.tsv", "geo_pairs.tsv"):
+        if (src / sub).exists():
+            safe_copy(src / sub, dst / "shader" / sub)
+    print(f"Staged compiled iOS shaders into {dst / 'shader'}.")
+
+
+def cmd_verify_romfs_handoff(_: argparse.Namespace) -> None:
+    rt = Path(os.environ["RUNNER_TEMP"]).resolve()
+    meta_path = rt / "nxnative-romfs-handoff.json"
+    if not meta_path.is_file():
+        raise RuntimeError("Separate RomFS handoff metadata missing; stage pass did not complete.")
+    data = json.loads(meta_path.read_text(encoding="utf-8"))
+    img = Path(data["path"])
+    if (
+        not img.is_file()
+        or img.is_symlink()
+        or img.name != "RomFS.img"
+        or img.stat().st_size != data["size"]
+        or not re.fullmatch(r"[0-9a-f]{64}", data.get("sha256", ""))
+    ):
+        raise RuntimeError("Separate RomFS image failed safety validation.")
+    append_env("ROMFS_IMAGE_PATH", str(img))
+    append_summary(
+        "## Separate RomFS image\n"
+        f"- Title: `{data['title']}` (`{data['package_version']}`)\n"
+        f"- Size: {data['size']:,} bytes (`{data['size'] / 1e9:.2f} GB`)\n"
+        f"- SHA-256: `{data['sha256']}`\n"
+        "- After installing the IPA, rename `RomFS.img` to `romfs.img` inside the app's `Documents` folder.\n\n"
+    )
+    print(f"Verified separate RomFS image: {img} ({data['size']:,} bytes)")
+
+
+def cmd_inspect_ipa(args: argparse.Namespace) -> None:
+    ipa = args.ipa.resolve()
+    if not ipa.is_file() or ipa.stat().st_size == 0:
+        raise RuntimeError(f"Output IPA missing or empty: {ipa}")
+
+    sha = hashlib.sha256()
+    with ipa.open("rb") as f:
+        for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
+            sha.update(chunk)
+    digest = sha.hexdigest()
+    append_env("IPA_SHA256", digest)
+
+    with zipfile.ZipFile(ipa) as z:
+        plists = [n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
+        if len(plists) != 1:
+            raise RuntimeError(f"Unexpected IPA bundle structure (found {len(plists)} Info.plist files)")
+        info = plistlib.loads(z.read(plists[0]))
+        display_name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or ipa.stem
+        bundle_id = info.get("CFBundleIdentifier", "unknown")
+        min_os = info.get("MinimumOSVersion", "unknown")
+        version = info.get("CFBundleShortVersionString", "unknown")
+
+    lines = [
+        "## Built IPA summary",
+        f"- App name: **{display_name}** (`{bundle_id}`, version `{version}`, min iOS `{min_os}`)",
+        f"- File: `{ipa.name}` ({ipa.stat().st_size:,} bytes / `{ipa.stat().st_size / 1e9:.2f} GB`)",
+        f"- SHA-256: `{digest}`",
+    ]
+    if args.romfs_mode.startswith("separate"):
+        lines.append(
+            "- Separate RomFS mode: copy `romfs.img` (from the `NxNative-RomFS-*` artifact or GoFile link) "
+            "into this app's `Documents` container via Finder / Apple Devices / Files."
+        )
+    lines.append("\n")
+    append_summary("\n".join(lines))
+    print(f"Verified IPA {ipa.name}: min_os={min_os}, sha256={digest}")
+
+
+def cmd_upload_gofile(args: argparse.Namespace) -> None:
+    target = args.file.resolve()
+    if not target.is_file():
+        raise RuntimeError(f"File to upload does not exist: {target}")
+
+    api = "https://api.gofile.io"
+    token: str | None = None
+    folder: str | None = None
+    published = False
+
+    def call(method: str, path: str, body: dict, cred: str | None = None) -> dict:
+        payload = json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if cred:
+            headers["Authorization"] = "Bearer " + cred
+        req = Request(api + path, data=payload, headers=headers, method=method)
+        with urlopen(req, timeout=40) as resp:
+            res = json.load(resp)
+        if res.get("status") != "ok":
+            raise RuntimeError("GoFile API rejected request")
+        return res.get("data", {})
+
+    def valid_uuid(val: object) -> bool:
+        return isinstance(val, str) and bool(
+            re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", val)
+        )
+
+    try:
+        acct = call("POST", "/accounts", {})
+        token, root = acct.get("token"), acct.get("rootFolder")
+        if not isinstance(token, str) or not token or "\n" in token or not valid_uuid(root):
+            raise RuntimeError("Incomplete GoFile guest account response")
+        created = call(
+            "POST",
+            "/contents/createFolder",
+            {"parentFolderId": root, "folderName": f"NxNative temporary {args.label}", "public": True},
+            token,
+        )
+        folder = created.get("id")
+        if not valid_uuid(folder):
+            raise RuntimeError("Incomplete GoFile folder response")
+        expiry = int(time.time()) + 5 * 3600
+        exp_resp = call("PUT", f"/contents/{folder}/update", {"attribute": "expiry", "attributeValue": expiry}, token)
+        if exp_resp.get("expire") != expiry:
+            raise RuntimeError("GoFile did not confirm folder expiry")
+
+        with tempfile.TemporaryDirectory(prefix="nx-gofile-", dir=os.environ["RUNNER_TEMP"]) as tmp:
+            cfg = Path(tmp) / "curl.conf"
+            out_json = Path(tmp) / "response.json"
+            fd = os.open(cfg, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("header = " + json.dumps("Authorization: Bearer " + token) + "\n")
+                f.write("form = " + json.dumps("folderId=" + folder) + "\n")
+                f.write("form = " + json.dumps("file=@" + str(target)) + "\n")
+            uploaded = None
+            for endpoint in ("https://upload-ap-sgp.gofile.io/uploadfile", "https://upload.gofile.io/uploadfile"):
+                out_json.unlink(missing_ok=True)
+                r = subprocess.run(
+                    [
+                        "curl",
+                        "--silent",
+                        "--show-error",
+                        "--fail",
+                        "--connect-timeout",
+                        "30",
+                        "--max-time",
+                        "3600",
+                        "--config",
+                        str(cfg),
+                        "--output",
+                        str(out_json),
+                        endpoint,
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                if r.returncode == 0 and out_json.is_file():
+                    cand = json.loads(out_json.read_text(encoding="utf-8"))
+                    d = cand.get("data", {})
+                    if cand.get("status") == "ok" and d.get("parentFolder") == folder:
+                        uploaded = d
+                        break
+            if not uploaded:
+                raise RuntimeError("GoFile file upload failed")
+            url = uploaded.get("downloadPage", "")
+            parts = urlsplit(url)
+            if parts.scheme != "https" or parts.netloc != "gofile.io" or not re.fullmatch(r"/d/[A-Za-z0-9_-]{4,}", parts.path):
+                raise RuntimeError("Invalid GoFile download URL")
+
+        published = True
+        when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(expiry))
+        print(f"GoFile {args.label} download page: {url}")
+        append_summary(
+            f"## Temporary GoFile {args.label} download\n"
+            f"- [Open the {args.label} download page]({url})\n"
+            f"- Confirmed GoFile expiry: `{when}` (~5 hours).\n\n"
+        )
+    except Exception:
+        print(f"::warning::GoFile {args.label} upload skipped/unavailable; use the 1-day GitHub Actions artifact instead.")
+    finally:
+        if not published and token and valid_uuid(folder):
+            try:
+                call("DELETE", "/contents", {"contentsId": folder}, token)
+            except Exception:
+                pass
+
+
+def cmd_redact_logs(_: argparse.Namespace) -> None:
+    rt = Path(os.environ["RUNNER_TEMP"]).resolve()
+    game_dir = rt / "GameFiles"
+    out_dir = rt / "nxnative-redacted-logs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    sensitive: set[str] = set()
+    for var in (
+        "INPUT_GAME_URL",
+        "INPUT_UPDATE_URL",
+        "INPUT_DLC_URL",
+        "SECRET_GAME_URL",
+        "SECRET_UPDATE_URL",
+        "SECRET_DLC_URL",
+        "KEYS_URL",
+    ):
+        raw = os.environ.get(var, "").strip()
+        for tok in re.split(r"[\s,;]+", raw):
+            if len(tok) >= 6:
+                sensitive.add(tok)
+                sensitive.add(unquote(tok))
+                try:
+                    parts = urlsplit(tok)
+                    for _, v in parse_qsl(parts.query):
+                        if len(v) >= 6:
+                            sensitive.add(v)
+                    for seg in parts.path.split("/"):
+                        if re.fullmatch(r"[-A-Za-z0-9_]{20,}", seg):
+                            sensitive.add(seg)
+                except ValueError:
+                    pass
+
+    keyfile = rt / "nxnative/prod.keys"
+    key_names: set[str] = set()
+    if keyfile.is_file() and keyfile.stat().st_size <= 2_000_000:
+        for line in keyfile.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                if re.fullmatch(r"[A-Za-z0-9_]+", k.strip()):
+                    key_names.add(k.strip())
+                v = v.strip()
+                if len(v) >= 6:
+                    sensitive.add(v)
+                sensitive.update(re.findall(r"(?i)\b[0-9a-f]{16,}\b", v))
+
+    ordered = sorted((s for s in sensitive if len(s) >= 6), key=len, reverse=True)
+    key_re = (
+        re.compile(r"(?<![A-Za-z0-9_])(?:" + "|".join(re.escape(k) for k in key_names) + r")(?![A-Za-z0-9_])", re.I)
+        if key_names
+        else None
+    )
+
+    count = 0
+    if game_dir.is_dir():
+        folders = list(game_dir.glob("*_build/logs")) + list(game_dir.glob("*_survey")) + list(game_dir.glob("**/legacy-resource-audit.json"))
+        seen_files: set[Path] = set()
+        for entry in folders:
+            candidates = [entry] if entry.is_file() else list(entry.rglob("*")) if entry.is_dir() else []
+            for p in candidates:
+                if (
+                    not p.is_file()
+                    or p.is_symlink()
+                    or p in seen_files
+                    or p.suffix.lower() not in {".log", ".txt", ".md", ".json"}
+                    or p.stat().st_size > 25_000_000
+                ):
+                    continue
+                seen_files.add(p)
+                text = p.read_text(encoding="utf-8", errors="replace")
+                for val in ordered:
+                    text = text.replace(val, "[REDACTED]")
+                text = re.sub(r'https?://[^\s<>"\']+', "[REDACTED URL]", text, flags=re.I)
+                if key_re:
+                    text = "\n".join("[REDACTED KEY LINE]" if key_re.search(l) else l for l in text.split("\n"))
+                label = "build_ipa" if p.name == "build_ipa.log" else "audit" if p.name.endswith(".json") else "log"
+                count += 1
+                (out_dir / f"{count:03d}-{label}{p.suffix.lower()}").write_text(text, encoding="utf-8")
+    print(f"Prepared {count} redacted diagnostic log file(s).")
+
+
+def cmd_export_classic_compat(args: argparse.Namespace) -> None:
+    """Export widmonstertony/nxnative's classic iOS 16/17 tree into args.out_dir."""
+    repo_dir = args.repo_dir.resolve()
+    out_dir = args.out_dir.resolve()
+    tonton_script = repo_dir / "scripts/build_tonton_ios.py"
+    if not tonton_script.is_file():
+        raise RuntimeError(f"Expected compatibility builder script not found: {tonton_script}")
+
+    sys.path.insert(0, str(repo_dir / "scripts"))
+    import build_tonton_ios  # type: ignore
+
+    classic_sha = getattr(build_tonton_ios, "CLASSIC", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", classic_sha):
+        raise RuntimeError("Could not determine CLASSIC commit SHA from scripts/build_tonton_ios.py")
+
+    # Fetch CLASSIC commit on demand if the checkout was shallow.
+    chk = subprocess.run(["git", "-C", str(repo_dir), "cat-file", "-e", f"{classic_sha}^{{commit}}"], capture_output=True)
+    if chk.returncode != 0:
+        print(f"Fetching classic compatibility engine commit {classic_sha[:12]}...")
+        subprocess.run(["git", "-C", str(repo_dir), "fetch", "--depth=1", "origin", classic_sha], check=True)
+
+    # Ensure Python < 3.12 compatibility if TarFile.extractall lacks `filter=`
+    orig_extractall = tarfile.TarFile.extractall
+    if "filter" not in orig_extractall.__code__.co_varnames:
+        def _compat_extractall(self, path=".", members=None, *, numeric_owner=False, filter=None):  # type: ignore
+            return orig_extractall(self, path=path, members=members, numeric_owner=numeric_owner)
+        tarfile.TarFile.extractall = _compat_extractall  # type: ignore
+
+    exported = build_tonton_ios.classic_engine(out_dir)
+    append_env("COMPAT_CLASSIC_DIR", str(exported.resolve()))
+    append_env("COMPAT_CLASSIC_REV", classic_sha)
+    print(f"Exported coherent classic iOS 16/17 engine ({classic_sha[:12]}) to {exported}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_smoke = sub.add_parser("smoke")
+    p_smoke.add_argument("--engine-dir", type=Path, default=Path.cwd())
+    p_smoke.add_argument("--track-label", required=True)
+    p_smoke.set_defaults(func=cmd_smoke)
+
+    p_env = sub.add_parser("record-env")
+    p_env.add_argument("--track-label", required=True)
+    p_env.set_defaults(func=cmd_record_env)
+
+    p_pre = sub.add_parser("prebuild-summary")
+    p_pre.add_argument("--track-label", required=True)
+    p_pre.add_argument("--build-mode", required=True)
+    p_pre.add_argument("--romfs-mode", required=True)
+    p_pre.add_argument("--shader-cache", default="false")
+    p_pre.add_argument("--controls-editor", default="false")
+    p_pre.set_defaults(func=cmd_prebuild_summary)
+
+    p_sh = sub.add_parser("shader-hash")
+    p_sh.add_argument("--engine-dir", type=Path, default=Path.cwd())
+    p_sh.add_argument("--game-dir", type=Path, required=True)
+    p_sh.add_argument("--track-label", required=True)
+    p_sh.add_argument("--extra-key", default="")
+    p_sh.set_defaults(func=cmd_shader_hash)
+
+    p_stage = sub.add_parser("stage-shader-cache")
+    p_stage.add_argument("--shader-dir", type=Path, required=True)
+    p_stage.add_argument("--cache-dir", type=Path, required=True)
+    p_stage.set_defaults(func=cmd_stage_shader_cache)
+
+    p_romfs = sub.add_parser("verify-romfs-handoff")
+    p_romfs.set_defaults(func=cmd_verify_romfs_handoff)
+
+    p_ipa = sub.add_parser("inspect-ipa")
+    p_ipa.add_argument("--ipa", type=Path, required=True)
+    p_ipa.add_argument("--romfs-mode", required=True)
+    p_ipa.set_defaults(func=cmd_inspect_ipa)
+
+    p_gf = sub.add_parser("upload-gofile")
+    p_gf.add_argument("--file", type=Path, required=True)
+    p_gf.add_argument("--label", required=True)
+    p_gf.set_defaults(func=cmd_upload_gofile)
+
+    p_red = sub.add_parser("redact-logs")
+    p_red.set_defaults(func=cmd_redact_logs)
+
+    p_exp = sub.add_parser("export-classic-compat")
+    p_exp.add_argument("--repo-dir", type=Path, default=Path.cwd())
+    p_exp.add_argument("--out-dir", type=Path, required=True)
+    p_exp.set_defaults(func=cmd_export_classic_compat)
+
+    args = parser.parse_args(argv)
+    try:
+        args.func(args)
+    except Exception as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

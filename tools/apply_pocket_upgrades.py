@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""Apply Pocket Builder host & UI upgrades to a checked-out NxNative engine tree.
+
+Designed to work cleanly across all three engine tracks:
+- `nx2apple` (`LNPANDY/NX2Apple` after `tools/engine.py sync`)
+- `standard` (`seedds/nxnative`)
+- `compat` (`widmonstertony/nxnative`, including its exported classic iOS 16/17 tree)
+
+No whole-file SHA-256 locks are used, so daily upstream tracking PRs can advance
+commits safely while structural post-conditions (brace balance, Han-character
+hygiene, and required markers) fail closed if an upstream refactor conflicts.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+MARK_REPREP = "REPREP fs ReadFile EFAULT retry fix"
+BUDGET = 64
+TOTAL_BUDGET = 4096
+NOTES = 8
+
+HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def _span_end(text: str, start: int) -> int:
+    idx = text.index("{", start)
+    depth = 0
+    while idx < len(text):
+        ch = text[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return idx + 1
+        idx += 1
+    raise RuntimeError("Unbalanced braces while scanning C block")
+
+
+def patch_hle_fs_efault(engine_dir: Path) -> str:
+    path = engine_dir / "dm/host/hle_fs.c"
+    if not path.is_file():
+        raise RuntimeError(f"Expected host filesystem source missing: {path}")
+
+    text = path.read_text(encoding="utf-8")
+    if MARK_REPREP in text:
+        return "hle_fs.c: EFAULT retry fix already present"
+
+    before_balance = text.count("{") - text.count("}")
+    before_keeps = text.count('err_res("pread"')
+
+    m_ptr = re.search(r"if \(errno == EFAULT && \(\*reprep\)\+\+ < (?P<n>\d+)\) \{", text)
+    m_val = re.search(r"if \(errno == EFAULT && reprep\+\+ < (?P<n>\d+)\) \{", text)
+    if m_ptr:
+        start = m_ptr
+        counter = "(*reprep)"
+        decls = list(re.finditer(r"^(?P<indent>[ \t]*)(?P<decl>size_t got = 0;)$", text[: start.start()], re.M))
+        if not decls:
+            raise RuntimeError("hle_fs.c: could not find `size_t got = 0;` before `(*reprep)++`")
+        decl_m = decls[-1]
+    elif m_val:
+        start = m_val
+        counter = "reprep"
+        decls = list(
+            re.finditer(r"^(?P<indent>[ \t]*)(?P<decl>[^\n]*\bint reprep = 0\b[^\n]*)$", text[: start.start()], re.M)
+        )
+        if not decls:
+            raise RuntimeError("hle_fs.c: could not find `int reprep = 0` before `reprep++`")
+        decl_m = decls[-1]
+    else:
+        raise RuntimeError("hle_fs.c: unrecognized EFAULT retry pattern")
+
+    decl_added = (
+        f"{decl_m.group('indent')}long reprep_at = -1, reprep_total = 0; "
+        f"static _Atomic unsigned reprep_notes;   /* fs ReadFile EFAULT retry fix */"
+    )
+    delta = len("\n" + decl_added)
+    text = text[: decl_m.end()] + "\n" + decl_added + text[decl_m.end() :]
+    s_idx = start.start() + delta
+    end_idx = text.index("continue; }", start.end() + delta) + len("continue; }")
+
+    retry_block = f"""if (errno == EFAULT) {{   /* {MARK_REPREP}: retry per stalled offset, cap per call, zero-fill permanently unreadable spans */
+                if ((long)got != reprep_at) {{ {counter} = 0; reprep_at = (long)got; }}
+                if ({counter}++ < {BUDGET} && ++reprep_total < {TOTAL_BUDGET}) {{
+                    dm_guest_write_prepare((uint8_t *)buf + got, sz - got); continue; }}
+                if (reprep_notes++ < {NOTES}) {{
+                    vm_address_t ra = (vm_address_t)((uint8_t *)buf + got); vm_size_t rs = 0; vm_region_basic_info_data_64_t vi; mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t obj = MACH_PORT_NULL;
+                    kern_return_t kr = vm_region_64(mach_task_self(), &ra, &rs, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&vi, &cnt, &obj);
+                    LOG("[RED] fs ReadFile into %p+%#zx failed at +%#zx (EFAULT) after %d retries: VM region %#lx+%#lx protection %d%s -- returning the span zero-filled",
+                        buf, sz, got, {counter} - 1, (unsigned long)ra, (unsigned long)rs, kr == KERN_SUCCESS ? vi.protection : -1, kr == KERN_SUCCESS ? "" : " (none)"); }}
+                else LOG("[RED] fs ReadFile into %p+%#zx: page at +%#zx stayed read-only after %d retries (zero-filled)", buf, sz, got, {counter} - 1);
+                memset((uint8_t *)buf + got, 0, sz - got);
+                got = sz;
+                break; }}"""
+
+    text = text[:s_idx] + retry_block + text[end_idx:]
+    stale = text.find("if (errno == EFAULT) {", s_idx + len(retry_block))
+    if stale >= 0 and stale - (s_idx + len(retry_block)) < 200:
+        stale_end = _span_end(text, stale)
+        if "vm_region_64" not in text[stale:stale_end]:
+            raise RuntimeError("hle_fs.c: unrecognized trailing EFAULT branch")
+        stripped = text[stale_end:].lstrip()
+        if stripped.startswith("return err_res"):
+            stripped = "            " + stripped
+        text = text[:stale].rstrip(" \t") + stripped
+
+    if (text.count("{") - text.count("}")) != before_balance:
+        raise RuntimeError("hle_fs.c: brace balance changed after EFAULT patch")
+    if text.count('err_res("pread"') != before_keeps:
+        raise RuntimeError("hle_fs.c: pread error return count changed after EFAULT patch")
+
+    path.write_text(text, encoding="utf-8")
+    return "hle_fs.c: applied converging EFAULT retry fix"
+
+
+def localize_ios_sources(engine_dir: Path) -> list[str]:
+    """Ensure 100% English host UI strings across modern and classic iOS front ends."""
+    notes: list[str] = []
+    sources_dir = engine_dir / "dm/ios/Sources"
+    if not sources_dir.is_dir():
+        return notes
+
+    # 1. Gamepad & Legacy Gamepad button labels
+    pad_replacements = [
+        ('@"\u5954\u8dd1"', '@"Run"'),
+        ('@"\u7784\u51c6"', '@"Aim"'),
+        ('@"\u6295\u63b7"', '@"Throw"'),
+        ('@"\u5df2\u9501\u6cb9\u95e8"', '@"Gas ON"'),
+        ('@"\u6cb9\u95e8\u9501"', '@"Gas"'),
+        ('@"\u5239\u8f66"', '@"Brake"'),
+    ]
+    for name in ("DmGamepad.m", "DmGamepad_legacy.inc"):
+        p = sources_dir / name
+        if p.is_file():
+            orig = p.read_text(encoding="utf-8")
+            updated = orig
+            for old, new in pad_replacements:
+                updated = updated.replace(old, new)
+            if updated != orig:
+                p.write_text(updated, encoding="utf-8")
+                notes.append(f"{name}: localized touch button labels to English")
+
+    # 2. FPS / framegen overlay label in front_ios.m and front_ios_legacy.inc
+    for name in ("front_ios.m", "front_ios_legacy.inc"):
+        p = sources_dir / name
+        if p.is_file():
+            orig = p.read_text(encoding="utf-8")
+            updated = orig.replace(
+                '@"\u6e32\u67d3 %.0f \u00b7 \u663e\u793a %.0f"',
+                '@"Render %.0f \u00b7 Display %.0f"',
+            )
+            if updated != orig:
+                p.write_text(updated, encoding="utf-8")
+                notes.append(f"{name}: localized framegen counter label to English")
+
+    # 3. LauncherSettings.swift (classic A12Z engine ships a simplifiedChinese dictionary + zh_Hans override)
+    ls = sources_dir / "LauncherSettings.swift"
+    if ls.is_file():
+        orig = ls.read_text(encoding="utf-8")
+        updated = re.sub(
+            r"static let simplifiedChinese:\s*\[String:\s*String\]\s*=\s*\[.*?\]",
+            "static let simplifiedChinese: [String: String] = [:]",
+            orig,
+            flags=re.S,
+        )
+        updated = updated.replace("return chinese(source)", "return source")
+        if updated != orig:
+            ls.write_text(updated, encoding="utf-8")
+            notes.append("LauncherSettings.swift: switched host UI strings to English")
+
+    # 4. Launcher.swift (classic A12Z iCloud save section + zh_Hans_CN locale override)
+    launcher = sources_dir / "Launcher.swift"
+    if launcher.is_file():
+        orig = launcher.read_text(encoding="utf-8")
+        updated = orig
+        launcher_map = [
+            ("/// \u4e91\u5b58\u6863:", "/// Cloud saves:"),
+            ("/// \u4e91\u5b58\u6863 too).", "/// Cloud saves too)."),
+            ('"iCloud \u5b58\u6863"', '"iCloud Saves"'),
+            ('"\u81ea\u52a8\u540c\u6b65"', '"Auto Sync"'),
+            (
+                '"\u5404\u8bbe\u5907\u4f7f\u7528\u540c\u4e00 iCloud \u8d26\u53f7\u3002\u8fdb\u5165\u6e38\u620f\u65f6\u8bfb\u53d6\u5b58\u6863\uff0c\u4fdd\u5b58\u540e\u81ea\u52a8\u540c\u6b65\u3002"',
+                '"Uses the same iCloud account across devices. Syncs automatically on launch and save."',
+            ),
+            ('"\u4e91\u5b58\u6863"', '"Cloud Saves"'),
+            ('"\u5173\u95ed"', '"Off"'),
+            ('"\u9009\u62e9 iCloud \u4e91\u76d8\u6587\u4ef6\u5939\u2026"', '"Choose iCloud Drive Folder\u2026"'),
+            ('"\u9009\u62e9\u5176\u4ed6\u6587\u4ef6\u5939\u2026"', '"Choose Another Folder\u2026"'),
+            ('"\u5df2\u4fdd\u5b58\u3002\u5f00\u59cb\u6e38\u620f\u540e\u5c06\u4f7f\u7528\u6b64\u6587\u4ef6\u5939\u3002"', '"Saved. This folder will be used when the game starts."'),
+            ('"\u65e0\u6cd5\u4fdd\u5b58\u6b64\u6587\u4ef6\u5939\uff0c\u8bf7\u9009\u62e9\u5176\u4ed6\u6587\u4ef6\u5939\u3002"', '"Could not save this folder. Please choose another folder."'),
+            ('"\u5173\u95ed\u4e91\u5b58\u6863"', '"Turn Off Cloud Saves"'),
+            (
+                '"\u8bf7\u9009\u62e9 iCloud \u4e91\u76d8\u6587\u4ef6\u5939\uff0c\u5e76\u5728 Mac \u7aef\u9009\u62e9\u540c\u4e00\u6587\u4ef6\u5939\u3002\u6e38\u620f\u542f\u52a8\u65f6\u8bfb\u53d6\u4e91\u5b58\u6863\uff0c\u4fdd\u5b58\u540e\u540c\u6b65\uff1b\u88ab\u66ff\u6362\u7684\u5b58\u6863\u4fdd\u7559\u5728 save-backups \u4e2d\u3002"',
+                '"Choose an iCloud Drive folder to sync saves on launch and after saving; replaced saves are kept in save-backups."',
+            ),
+            (
+                '"\u4e4b\u524d\u9009\u62e9\u7684\u6587\u4ef6\u5939\u5df2\u65e0\u6cd5\u8bfb\u53d6\uff08\u5e94\u7528\u7b7e\u540d\u5df2\u6539\u53d8\uff09\uff0c\u8bf7\u91cd\u65b0\u9009\u62e9\u3002"',
+                '"The previously chosen folder can no longer be read (app signature changed). Please choose it again."',
+            ),
+            ('.environment(\\.locale, Locale(identifier: "zh_Hans_CN"))', '.environment(\\.locale, Locale(identifier: "en_US"))'),
+        ]
+        for old, new in launcher_map:
+            updated = updated.replace(old, new)
+        if updated != orig:
+            launcher.write_text(updated, encoding="utf-8")
+            notes.append("Launcher.swift: localized cloud-save UI and locale to English")
+
+    # 5. main.m (classic A12Z cartridge error alerts)
+    main_m = sources_dir / "main.m"
+    if main_m.is_file():
+        orig = main_m.read_text(encoding="utf-8")
+        updated = (
+            orig.replace('@"\u5361\u5e26\u6682\u65f6\u65e0\u6cd5\u542f\u52a8"', '@"Unable to Start Game"')
+            .replace(
+                '@"\u8bf7\u68c0\u67e5\u8be5\u6e38\u620f\u7684\u8d44\u6e90\u662f\u5426\u5df2\u5b8c\u6574\u79fb\u5165\u6e38\u620f\u5323\u3002"',
+                '@"Check that all game resources have been copied into the app folder."',
+            )
+            .replace('@"\u6e38\u620f\u81ea\u5e26\u5f15\u64ce\u672a\u80fd\u542f\u52a8\u3002"', '@"The bundled game host failed to start."')
+            .replace('@"\u597d"', '@"OK"')
+        )
+        if updated != orig:
+            main_m.write_text(updated, encoding="utf-8")
+            notes.append("main.m: localized startup alert strings to English")
+
+    return notes
+
+
+def tune_stick_curve(engine_dir: Path) -> list[str]:
+    """Tune virtual thumbstick full-deflection & deadzone constants for responsive mobile play."""
+    notes: list[str] = []
+    sources_dir = engine_dir / "dm/ios/Sources"
+    for name in ("DmPadGeometry.h", "DmGamepad.m", "DmGamepad_legacy.inc"):
+        p = sources_dir / name
+        if p.is_file():
+            orig = p.read_text(encoding="utf-8")
+            updated = orig.replace("K_FULL = 0.8,", "K_FULL = 0.72,").replace("K_DEAD = 0.1,", "K_DEAD = 0.05,")
+            if updated != orig:
+                p.write_text(updated, encoding="utf-8")
+                notes.append(f"{name}: tuned stick responsiveness (K_FULL=0.72, K_DEAD=0.05)")
+    return notes
+
+
+def install_separate_romfs_handoff(engine_dir: Path) -> str:
+    """Install guarded two-phase separate-RomFS stage/resume hook into build_ipa_from_nsp.py."""
+    script = engine_dir / "scripts/build_ipa_from_nsp.py"
+    if not script.is_file():
+        raise RuntimeError(f"Missing build script: {script}")
+
+    text = script.read_text(encoding="utf-8")
+    if "NX_ROMFS_HANDOFF_V2" in text:
+        return "build_ipa_from_nsp.py: separate-RomFS handoff already installed"
+
+    matches = list(re.finditer(r"(?m)^([ ]+)game = dirs\[pkg_ver\]\n", text))
+    if len(matches) != 1:
+        raise RuntimeError(
+            f"build_ipa_from_nsp.py: expected exactly one `game = dirs[pkg_ver]` anchor, found {len(matches)}"
+        )
+
+    indent = matches[0].group(1)
+    hook_lines = [
+        "# NX_ROMFS_HANDOFF_V2: guarded two-phase separate-RomFS extraction & SHA-256 verification.",
+        "if os.environ.get('NX_ROMFS_PHASE') in ('stage', 'resume'):",
+        "    import hashlib as _handoff_hashlib, json as _handoff_json",
+        "    _handoff_phase = os.environ['NX_ROMFS_PHASE']",
+        "    _handoff_rt = Path(os.environ['RUNNER_TEMP']).resolve()",
+        "    _handoff_image = game / 'RomFS.img'",
+        "    _handoff_meta = _handoff_rt / 'nxnative-romfs-handoff.json'",
+        "    if (romfs_mode != 'separate' or work.is_symlink()",
+        "            or not _handoff_image.is_file() or _handoff_image.is_symlink()",
+        "            or _handoff_image.stat().st_size <= 0",
+        "            or not _handoff_image.resolve().is_relative_to((work.resolve() / 'extract').resolve())",
+        "            or g.get('programs', '') or globals().get('PROGRAM_INDEX', 0)",
+        "            or getattr(args, 'in_programs', None) is not None):",
+        "        raise BuildError('Separate RomFS handoff: unsupported or unsafe image, work folder, or multi-program game.')",
+        "    _handoff_sha = _handoff_hashlib.sha256()",
+        "    with _handoff_image.open('rb') as _hf:",
+        "        for _hc in iter(lambda: _hf.read(4 * 1024 * 1024), b''):",
+        "            _handoff_sha.update(_hc)",
+        "    _handoff_data = {",
+        "        'title': f'{app:016X}',",
+        "        'package_version': str(pkg_ver),",
+        "        'path': str(_handoff_image.resolve()),",
+        "        'size': _handoff_image.stat().st_size,",
+        "        'sha256': _handoff_sha.hexdigest(),",
+        "    }",
+        "    if _handoff_phase == 'stage':",
+        "        _handoff_meta.write_text(_handoff_json.dumps(_handoff_data, indent=2) + '\\n', encoding='utf-8')",
+        "        say('Separate RomFS extracted and verified; pausing before shader compilation for early artifact upload.')",
+        "        raise SystemExit(0)",
+        "    if not _handoff_meta.is_file() or _handoff_json.loads(_handoff_meta.read_text(encoding='utf-8')) != _handoff_data:",
+        "        raise BuildError('Separate RomFS handoff: staged RomFS.img changed after upload; refusing to build mismatched IPA.')",
+        "    say('Separate RomFS: selected image matches staged artifact (SHA-256 verified).')",
+    ]
+    indented = "".join(indent + line + "\n" for line in hook_lines)
+    patched = text[: matches[0].end()] + indented + text[matches[0].end() :]
+    compile(patched, str(script), "exec")
+    script.write_text(patched, encoding="utf-8")
+    return "build_ipa_from_nsp.py: installed guarded separate-RomFS handoff"
+
+
+def audit_host_sources(engine_dir: Path) -> None:
+    """Verify no literal Han characters remain in host UI sources or settings.tsv."""
+    sources_dir = engine_dir / "dm/ios/Sources"
+    checked: list[Path] = []
+    if sources_dir.is_dir():
+        for p in sorted(sources_dir.rglob("*")):
+            if p.is_file() and p.suffix in {".swift", ".m", ".mm", ".h", ".inc"}:
+                checked.append(p)
+    settings_tsv = engine_dir / "dm/games/settings.tsv"
+    if settings_tsv.is_file():
+        checked.append(settings_tsv)
+
+    for p in checked:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        m = HAN_RE.search(text)
+        if m:
+            line_no = text[: m.start()].count("\n") + 1
+            raise RuntimeError(f"Host UI English audit failed: literal Han character in {p}:{line_no}")
+
+
+def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
+    notes: list[str] = []
+    notes.append(patch_hle_fs_efault(engine_dir))
+    notes.extend(localize_ios_sources(engine_dir))
+    notes.extend(tune_stick_curve(engine_dir))
+    if install_romfs_hook:
+        notes.append(install_separate_romfs_handoff(engine_dir))
+    audit_host_sources(engine_dir)
+    return notes
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--engine-dir",
+        type=Path,
+        default=Path.cwd(),
+        help="Root of the target engine source tree",
+    )
+    parser.add_argument(
+        "--no-romfs-hook",
+        action="store_true",
+        help="Skip installing the two-phase separate-RomFS handoff hook",
+    )
+    args = parser.parse_args(argv)
+    try:
+        notes = apply_all(args.engine_dir.resolve(), install_romfs_hook=not args.no_romfs_hook)
+        for note in notes:
+            print(f"  - {note}")
+        print(f"Pocket Builder upgrades applied and audited cleanly on {args.engine_dir.resolve()}.")
+    except Exception as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

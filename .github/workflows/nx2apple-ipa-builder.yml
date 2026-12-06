@@ -1,0 +1,435 @@
+name: NxNative - NX2Apple IPA Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build full IPA or run a fast 2-minute compatibility survey"
+        required: true
+        type: choice
+        default: "Build IPA (Default)"
+        options:
+          - "Build IPA (Default)"
+          - "Survey Only (Fast 2-min compatibility check)"
+      controls_editor:
+        description: "Include in-game Touch Controls Layout Editor (drag/resize/hide + up to 4 macro buttons)"
+        required: false
+        type: boolean
+        default: true
+      romfs_mode:
+        description: "Bundle game files inside IPA or use a separate RomFS"
+        required: true
+        type: choice
+        default: "bundle (Full all-in-one IPA - Default)"
+        options:
+          - "bundle (Full all-in-one IPA - Default)"
+          - "separate (IPA without bundled RomFS; size varies)"
+      shader_cache:
+        description: "Opt in to GitHub shader cache (may contain game-derived data accessible in a public repo)"
+        required: false
+        type: boolean
+        default: false
+      game_url:
+        description: "Base Game (.nsp/.xci/.nsz/.xcz/.nup) Google Drive or direct HTTP link (blank = Game_URL secret)"
+        required: false
+        type: string
+        default: ""
+      update_url:
+        description: "Update Google Drive or direct HTTP link (optional; leave blank if none)"
+        required: false
+        type: string
+        default: ""
+      dlc_url:
+        description: "DLC Google Drive or direct HTTP link (optional; leave blank if none)"
+        required: false
+        type: string
+        default: ""
+      language:
+        description: "Default game language (optional, e.g. en-US, en-GB, ja, fr, es, zh-Hans; changeable in settings)"
+        required: false
+        type: string
+        default: ""
+      show_fps:
+        description: "Enable FPS counter by default (changeable in-game)"
+        required: false
+        type: boolean
+        default: true
+      profile_id:
+        description: "Optional nxnative profile ID override (leave blank for automatic detection)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build IPA (NX2Apple)
+    runs-on: xcode-27
+    timeout-minutes: 360
+
+    env:
+      PYTHONNOUSERSITE: "1"
+      PYTHONPATH: ""
+      PYTHONHOME: ""
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Select Xcode 27.2 toolchain and free runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFERRED="/Applications/Xcode_27.2.app/Contents/Developer"
+          if [[ -d "$PREFERRED" ]]; then
+            export DEVELOPER_DIR="$PREFERRED"
+          fi
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}" >> "$GITHUB_ENV"
+          xcodebuild -version
+          sudo rm -rf \
+            /Library/Frameworks/Mono.framework \
+            /usr/local/share/android-sdk \
+            /usr/local/lib/android \
+            "$HOME/Library/Android" \
+            "$HOME/.ghcup" \
+            "$HOME/.rustup" \
+            "$HOME/.cargo" \
+            "$HOME/.gradle" \
+            "$HOME/.m2" 2>/dev/null || true
+          df -h /
+
+      - name: Checkout Pocket Builder v2 tools and patches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: pb-v2
+          persist-credentials: false
+
+      - name: Checkout LNPANDY/NX2Apple engine
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: LNPANDY/NX2Apple
+          ref: 24acbf9b3af75c9d5b43738b703d0a955b9166a6
+          path: engine-src
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Sync NX2Apple engine tree and apply Pocket Builder upgrades
+        env:
+          ENABLE_CONTROLS_EDITOR: ${{ inputs.controls_editor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PB_ROOT="$PWD/pb-v2"
+          cd engine-src
+          echo "ENGINE_REV=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "WORKFLOW_REV=${GITHUB_WORKFLOW_SHA:-unknown}" >> "$GITHUB_ENV"
+          echo "NX2_UPSTREAM_PIN=$(tr -d '\r\n' < .upstream-ref)" >> "$GITHUB_ENV"
+          python tools/engine.py sync
+          if [[ "$ENABLE_CONTROLS_EDITOR" == "true" ]]; then
+            python "$PB_ROOT/tools/apply_touch_editor.py" --engine-dir "$PWD/engine"
+          fi
+          for dir in dm scripts docs ref; do
+            if [[ -e "engine/$dir" ]]; then
+              rm -rf "$dir"
+              cp -a "engine/$dir" "$dir"
+            fi
+          done
+          rm -rf engine
+          python "$PB_ROOT/tools/apply_pocket_upgrades.py" --engine-dir "$PWD"
+
+      - name: Prepare Python download cache key
+        id: python_cache_key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, importlib.metadata, json, os, platform, sys, sysconfig
+          from pathlib import Path
+          reqs = "lz4\ncapstone>=5,<6\nfonttools\nbackports.zstd\ngdown\nnsz\nzbic\n"
+          (Path(os.environ["RUNNER_TEMP"]) / "nxnative-python-requirements.txt").write_text(reqs, encoding="utf-8")
+          ident = {
+              "schema": 2,
+              "requirements": reqs,
+              "python": sys.version,
+              "pip": importlib.metadata.version("pip"),
+              "platform": sysconfig.get_platform(),
+              "macos": platform.mac_ver()[0],
+          }
+          digest = hashlib.sha256(json.dumps(ident, sort_keys=True).encode()).hexdigest()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"key={digest}\n")
+          PY
+
+      - name: Restore Python package downloads
+        if: vars.PYTHON_DOWNLOAD_CACHE != 'false'
+        continue-on-error: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/nxnative-python-download-cache/http-v2
+          key: nxnative-pip-downloads-v2-${{ steps.python_cache_key.outputs.key }}
+
+      - name: Install Homebrew, Python, and Metal dependencies
+        env:
+          PIP_CACHE_DIR: ${{ runner.temp }}/nxnative-python-download-cache
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          BREW_PACKAGES=(xcodegen zstd spirv-cross unar glslang)
+          for attempt in 1 2 3; do
+            if brew install "${BREW_PACKAGES[@]}"; then break; fi
+            if (( attempt == 3 )); then echo "::error::Homebrew install failed"; exit 1; fi
+            sleep $((attempt * 15))
+          done
+          python -m pip install -q -r "$RUNNER_TEMP/nxnative-python-requirements.txt" \
+            || python -m pip install --no-cache-dir -q -r "$RUNNER_TEMP/nxnative-python-requirements.txt"
+          if ! xcrun -sdk iphoneos metal --version >/dev/null 2>&1; then
+            xcodebuild -runFirstLaunch || true
+            xcodebuild -downloadComponent MetalToolchain || sudo xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk iphoneos metal --version | head -1
+
+      - name: Verify toolchain, shader tools, and Touch Controls geometry tests
+        env:
+          ENABLE_CONTROLS_EDITOR: ${{ inputs.controls_editor }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/ci_helpers.py smoke \
+            --engine-dir engine-src \
+            --track-label "NX2Apple (LNPANDY/NX2Apple)"
+          if [[ "$ENABLE_CONTROLS_EDITOR" == "true" ]]; then
+            python engine-src/dm/ios/tests/test_pad_geometry.py
+          fi
+
+      - name: Record build environment inventory
+        id: build_environment
+        continue-on-error: true
+        shell: bash
+        run: |
+          python pb-v2/tools/ci_helpers.py record-env --track-label "nx2apple"
+
+      - name: Download, extract, and validate game packages
+        env:
+          INPUT_GAME_URL: ${{ inputs.game_url }}
+          INPUT_UPDATE_URL: ${{ inputs.update_url }}
+          INPUT_DLC_URL: ${{ inputs.dlc_url }}
+          SECRET_GAME_URL: ${{ secrets.Game_URL }}
+          SECRET_UPDATE_URL: ${{ secrets.Update_URL }}
+          SECRET_DLC_URL: ${{ secrets.DLC_URL }}
+          KEYS_URL: ${{ secrets.Keys_URL }}
+          PROFILE_OVERRIDE: ${{ inputs.profile_id }}
+        shell: bash
+        run: |
+          python pb-v2/tools/prepare_packages.py \
+            --work-dir "$RUNNER_TEMP/nxnative" \
+            --game-dir "$RUNNER_TEMP/GameFiles" \
+            --engine-dir engine-src
+
+      - name: Pre-build summary
+        shell: bash
+        run: |
+          python pb-v2/tools/ci_helpers.py prebuild-summary \
+            --track-label "NX2Apple" \
+            --build-mode "${{ inputs.build_mode }}" \
+            --romfs-mode "${{ inputs.romfs_mode }}" \
+            --shader-cache "${{ inputs.shader_cache }}" \
+            --controls-editor "${{ inputs.controls_editor }}"
+
+      - name: Run fast 2-minute compatibility survey (Survey Only mode)
+        if: inputs.build_mode == 'Survey Only (Fast 2-min compatibility check)'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd engine-src
+          KEYS_ARGS=()
+          [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && KEYS_ARGS=(-k "$RUNNER_TEMP/nxnative/prod.keys")
+          python scripts/build_ipa_from_nsp.py "$RUNNER_TEMP/GameFiles" "${KEYS_ARGS[@]}" \
+            --survey-only --provisional --progress lines
+          {
+            echo "## Compatibility Survey Report (\`$DETECTED_TITLE_ID\`)"
+            SURVEY_FILE="$(find "$RUNNER_TEMP/GameFiles" -name "survey.md" -type f -print -quit)"
+            [[ -n "$SURVEY_FILE" && -f "$SURVEY_FILE" ]] && cat "$SURVEY_FILE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare shader toolchain lock and optional cache key
+        if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PB_ROOT="$PWD/pb-v2"
+          cd engine-src
+          python dm/gfx/tools/tool_lock.py --update-lock
+          python dm/gfx/tools/dmsh_chain.py --header
+          if [[ -d "dm/gfx/tools/dmsh_xlate_bin" ]]; then
+            find dm/gfx/tools/dmsh_xlate_bin -exec touch -t 202601010000.00 {} +
+          fi
+          if [[ "${{ inputs.shader_cache }}" == "true" ]]; then
+            python "$PB_ROOT/tools/ci_helpers.py" shader-hash \
+              --engine-dir "$PWD" \
+              --game-dir "$RUNNER_TEMP/GameFiles" \
+              --track-label "nx2apple" \
+              --extra-key "${{ inputs.romfs_mode }}"
+          fi
+
+      - name: Restore compiled iOS shader cache (exact match only)
+        if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && inputs.shader_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/nxnative-shader-cache
+          key: nxnative-shaders-v2-${{ env.SHADER_CACHE_HASH }}
+
+      - name: Extract and stage separate RomFS
+        if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && startsWith(inputs.romfs_mode, 'separate')
+        env:
+          LANG_INPUT: ${{ inputs.language }}
+          SHOW_FPS_INPUT: ${{ inputs.show_fps }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PB_ROOT="$PWD/pb-v2"
+          cd engine-src
+          BUILD_ARGS=("$RUNNER_TEMP/GameFiles" -o "$RUNNER_TEMP/$IPA_FILENAME" --progress lines --gpu g18p --romfs separate --keep-extracted)
+          [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
+          [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
+          if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
+          export DM_COPY_ROMFS=NO
+          NX_ROMFS_PHASE=stage python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
+          python "$PB_ROOT/tools/ci_helpers.py" verify-romfs-handoff
+
+      - name: Upload separate RomFS artifact
+        if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && startsWith(inputs.romfs_mode, 'separate')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NxNative-RomFS-${{ env.DETECTED_TITLE_ID }}
+          path: ${{ env.ROMFS_IMAGE_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Publish temporary separate RomFS GoFile download
+        if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && startsWith(inputs.romfs_mode, 'separate') && vars.GOFILE_UPLOAD != 'false'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python pb-v2/tools/ci_helpers.py upload-gofile --file "$ROMFS_IMAGE_PATH" --label "RomFS"
+
+      - name: Build unsigned IPA
+        if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+        env:
+          ROMFS_MODE_INPUT: ${{ inputs.romfs_mode }}
+          LANG_INPUT: ${{ inputs.language }}
+          SHOW_FPS_INPUT: ${{ inputs.show_fps }}
+          CACHE_INPUT: ${{ inputs.shader_cache }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PB_ROOT="$PWD/pb-v2"
+          cd engine-src
+          GAME_DIR="$RUNNER_TEMP/GameFiles"
+          OUTPUT="$RUNNER_TEMP/$IPA_FILENAME"
+          BUILD_DIR="$GAME_DIR/${DETECTED_TITLE_ID}_build"
+          SHADER_CACHE="$RUNNER_TEMP/nxnative-shader-cache"
+
+          if [[ "$CACHE_INPUT" == "true" && -d "$SHADER_CACHE/shader" ]]; then
+            mkdir -p "$BUILD_DIR"
+            cp -a "$SHADER_CACHE/shader" "$BUILD_DIR/shader"
+          fi
+
+          BUILD_ARGS=("$GAME_DIR" -o "$OUTPUT" --progress lines --gpu g18p)
+          [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
+          [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
+          if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
+
+          if [[ "$ROMFS_MODE_INPUT" == separate* ]]; then
+            export DM_COPY_ROMFS=NO
+            BUILD_ARGS+=(--romfs separate --keep-extracted)
+            NX_ROMFS_PHASE=resume python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
+          else
+            export DM_FULL_ROMFS=1
+            export DM_COPY_ROMFS=YES
+            BUILD_ARGS+=(--romfs bundle --no-keep-extracted)
+            python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
+          fi
+
+          python "$PB_ROOT/tools/ci_helpers.py" inspect-ipa \
+            --ipa "$OUTPUT" \
+            --romfs-mode "$ROMFS_MODE_INPUT"
+
+          if [[ "$CACHE_INPUT" == "true" && -d "$BUILD_DIR/shader" ]]; then
+            python "$PB_ROOT/tools/ci_helpers.py" stage-shader-cache \
+              --shader-dir "$BUILD_DIR/shader" \
+              --cache-dir "$SHADER_CACHE"
+          fi
+
+      - name: Publish temporary GoFile IPA download
+        if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && vars.GOFILE_UPLOAD != 'false'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python pb-v2/tools/ci_helpers.py upload-gofile --file "$RUNNER_TEMP/$IPA_FILENAME" --label "IPA"
+
+      - name: Upload IPA artifact
+        if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.IPA_FILENAME }}
+          path: ${{ runner.temp }}/${{ env.IPA_FILENAME }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Prepare redacted build logs
+        if: always()
+        env:
+          INPUT_GAME_URL: ${{ inputs.game_url }}
+          INPUT_UPDATE_URL: ${{ inputs.update_url }}
+          INPUT_DLC_URL: ${{ inputs.dlc_url }}
+          SECRET_GAME_URL: ${{ secrets.Game_URL }}
+          SECRET_UPDATE_URL: ${{ secrets.Update_URL }}
+          SECRET_DLC_URL: ${{ secrets.DLC_URL }}
+          KEYS_URL: ${{ secrets.Keys_URL }}
+        shell: bash
+        run: |
+          python pb-v2/tools/ci_helpers.py redact-logs
+
+      - name: Upload redacted build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NxNative-Build-Logs
+          path: ${{ runner.temp }}/nxnative-redacted-logs/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Upload build environment inventory
+        if: always() && steps.build_environment.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NxNative-Build-Environment
+          path: ${{ runner.temp }}/nxnative-build-environment.json
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Clean up temporary files and keys
+        if: always()
+        shell: bash
+        run: |
+          rm -rf \
+            "$RUNNER_TEMP/nxnative" \
+            "$RUNNER_TEMP/GameFiles" \
+            "$RUNNER_TEMP/nxnative-redacted-logs" \
+            "$RUNNER_TEMP/nxnative-build-environment.json" \
+            "$RUNNER_TEMP/nxnative-python-requirements.txt"

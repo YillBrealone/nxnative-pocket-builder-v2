@@ -1,96 +1,72 @@
 # NxNative Pocket Builder v2
 
-Build unsigned iPhone or iPad apps (`.ipa`) from your own Nintendo Switch game dumps on GitHub Actions Mac runners — operable directly from Safari on an iPhone, iPad, or desktop browser.
+Build unsigned iOS/iPadOS `.ipa` files for Nintendo Switch games directly from your phone or browser using GitHub Actions (`xcode-27`, Xcode 27.2) — no Mac required.
 
-> **Current validation status:** This v2 repository scaffold has been validated at **L0 (Preflight)** only. **No IPA build (L2) or device run (L3) is claimed in v2 yet** — L2 requires repository secrets (`Keys_URL`, etc.) configured by the owner plus a manually dispatched build producing an `.ipa` artifact. See the [Per-Slot Validation Ledger](#per-slot-validation-ledger) below.
-
----
-
-## Why v2 Is Public (Runner & Privacy Model)
-
-- **Free / unlimited standard Mac runners:** `YillBrealone/nxnative-pocket-builder-v2` is intentionally **public** so GitHub Actions standard `xcode-27` (Xcode 27.1) macOS runners are free and unlimited without burning private-repo macOS minute quotas.
-- **Public run visibility — prefer Secrets over form URLs:** Because this is a public repository, `workflow_dispatch` form inputs are visible on public Actions run pages and logs. **Prefer storing `Game_URL`, `Update_URL`, and `DLC_URL` as repository Actions Secrets** and leaving the dispatch form URL fields blank, rather than pasting download links into the dispatch popup.
-- **Required secrets:**
-  - `Keys_URL` (**required** for builds): direct download URL to your own `prod.keys`. Never commit `prod.keys` or game files.
-  - `Game_URL`, `Update_URL`, `DLC_URL` (**recommended** optional secrets): default base game, update, and DLC download URLs used when form URL fields are left blank.
-  - `UPSTREAM_TRACKER_TOKEN` (**required** for automated upstream tracker PR creation): PAT / fine-grained token with `contents: write` and `pull-requests: write` on this repository so `.github/workflows/track-upstreams.yml` can push `automation/*` branches and open candidate PRs.
-- **GoFile & artifact retention:**
-  - **GoFile remains enabled by default** with a **5-hour expiry** window for convenient mobile downloads. Set the repository Actions variable **`GOFILE_UPLOAD=false`** to disable GoFile uploads while keeping GitHub Actions artifacts enabled.
-  - GitHub Actions artifacts (IPA ZIP, separate `romfs.img`, redacted build log, and `NxNative-Build-Environment`) are retained for **1 day**.
-  - Optional Python pip `http-v2` download cache can be disabled via **`PYTHON_DOWNLOAD_CACHE=false`**. Keep **Shader cache off** for initial tests and for the Downwell / A Short Hike legacy workarounds.
+Pocket Builder v2 separates the 3 upstream NxNative engine tracks into clean, modular, automatically syncable workflows plus a dedicated **Controls Touch Layout Editor** workflow, with zero whole-file SHA-256 source locks blocking daily upstream updates.
 
 ---
 
-## Workflows
+## Which Workflow Should I Run?
 
-| Workflow | File | Purpose |
-|---|---|---|
-| **NxNative - Generic IPA Builder** | `.github/workflows/generic-ipa-builder.yml` | Primary unsigned `.ipa` builder across all three engine tracks (`xcode-27` Mac runner). |
-| **NxNative - Controls Editor Test** | `.github/workflows/controls-editor.yml` | Separate controls/touch-layout editor builder (`xcode-27` Mac runner). |
-| **Preflight (L0)** | `.github/workflows/preflight.yml` | Fast Linux static gate: YAML validity, `manifests/engines.json` <-> workflow pin parity, secret allowlist, merge/key safety, and tracker dry-run self-test. |
-| **Track upstream pins** | `.github/workflows/track-upstreams.yml` | Daily (`17 8 * * *`) + manual single-slot upstream drift tracker. Opens human-reviewed candidate PRs per `(track, workflow)` slot; **never auto-merges**. |
+Open the **Actions** tab and pick the workflow matching your device and goal:
 
----
-
-## Engine Tracks & Starting Upstream Drift
-
-Single source of truth: [`manifests/engines.json`](manifests/engines.json) (enforced against inline workflow `repository:` + `ref:` pins by `python3 tools/preflight.py`).
-
-| Track ID | Dropdown Label | Upstream (`repo@branch`) | `generic` Pin | `controls` Pin | Upstream Drift at v2 Cutover |
-|---|---|---|---|---|---|
-| `nx2apple` | NX2Apple Patched (Default) | `LNPANDY/NX2Apple@main` | `373930055611` (`3739300556114bcb51937a62c7392464b1196939`) | `4ab27a53ccb2` (`4ab27a53ccb25545fc72dde841320ce5010c399d`) | **588 commits ahead** of starting pin |
-| `standard` | Standard nxnative | `seedds/nxnative@main` | `20b59b6e59a9` (`20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a`) | `20b59b6e59a9` (`20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a`) | **1697 commits ahead** of starting pin |
-| `a12z-legacy` | Metal 3 + BC fallback (A12Z / legacy) | `widmonstertony/nxnative@ios16-ios17-compat` | `b5ac83de5c3c` (`b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14`) | `b5ac83de5c3c` (`b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14`) | **1556 commits ahead** of starting pin |
-
-> Note: `nx2apple` intentionally pins two different audited revisions between `generic` (`373930055611...`) and `controls` (`4ab27a53ccb2...`) to match their respective inline source-hash guards.
+| Workflow | Upstream Track | Target Devices & OS | Key Highlights |
+| --- | --- | --- | --- |
+| **NxNative - NX2Apple IPA Builder** (`nx2apple-ipa-builder.yml`) | `LNPANDY/NX2Apple@main` | iPhone 15 Pro / Pro Max, iPhone 16 / 17 series, M-series iPads (iOS/iPadOS 26+, Metal 4) | **Recommended default** for modern devices. Includes fork patch queue + optional **Touch Controls Layout Editor** (`controls_editor: true` by default). |
+| **NxNative - Controls Touch Layout Editor** (`controls-editor.yml`) | `LNPANDY/NX2Apple@main` | iPhone 15 Pro+ / M-series iPads (iOS/iPadOS 26+, Metal 4) | Dedicated workflow that always installs & unit-tests the in-game **Touch Controls Layout Editor** (drag, resize, hide, split ABXY/D-pad, up to 4 custom macro/turbo buttons). |
+| **NxNative - Standard IPA Builder** (`nxnative-standard-ipa-builder.yml`) | `seedds/nxnative@main` | iPhone 15 Pro+ / M-series iPads (iOS/iPadOS 26+, Metal 4) | Pure upstream `seedds/nxnative` reference engine without fork patch queue, for A/B testing against upstream behavior. |
+| **NxNative - Compat (iOS 16/17 & Metal 3) IPA Builder** (`nxnative-compat-ipa-builder.yml`) | `widmonstertony/nxnative@ios16-ios17-compat` | 2020 iPad Pro (A12Z), M1/M2 iPads on iPadOS 16.1 / 17.0, iPhone 15 or older (Classic Metal 3 + BC fallback), plus iOS 26 Metal 4 | Coherent classic engine/shader-translator export (`minimum_ios`: `16.1` or `17.0`; `legacy_target`: `m2` or `a10x`) with 100% English host UI. |
 
 ---
 
-## Validation Levels & Per-Slot Validation Ledger
+## One-Time Secret Setup
 
-Validation levels are strict and **never rounded up**:
+Go to **Settings -> Secrets and variables -> Actions -> New repository secret**:
 
-- **L0 — Preflight:** `python3 tools/preflight.py` passes (YAML syntax, manifest-to-workflow pin sync, secret allowlist, no auto-merge strings, no private key material).
-- **L1 — Patch application:** Engine source-hash guards and inline patch steps apply cleanly on the runner.
-- **L2 — IPA artifact:** Manual `workflow_dispatch` build with owner-configured secrets completes on `xcode-27` and produces an unsigned `.ipa` artifact.
-- **L3 — Device:** Unsigned `.ipa` installed and verified on physical target iOS/iPadOS hardware.
+| Secret Name | Required? | Description |
+| --- | --- | --- |
+| `Keys_URL` | Required for `.nsp`/`.xci`/`.nsz`/`.xcz` | Google Drive file link, Drive file ID, or direct HTTPS URL to your `prod.keys` file. *(Not needed for Switch 2 `.nup` packages.)* |
+| `Game_URL` | Optional default | Default base game link (`.nsp`, `.xci`, `.nsz`, `.xcz`, `.nup`, or `.rar`/`.zip`/`.7z` archive) when `game_url` is left blank in the dispatch popup. |
+| `Update_URL` | Optional | Default update package link when `update_url` is left blank. |
+| `DLC_URL` | Optional | Default DLC link (supports comma/newline-separated links or a Google Drive folder link). |
 
-### Per-Slot Validation Ledger (v2)
+Optional repository variable (**Settings -> Secrets and variables -> Actions -> Variables**):
+- Set `GOFILE_UPLOAD` = `false` to skip the temporary (~5 hour) GoFile download mirror and publish only the 1-day GitHub Actions artifact.
+- Set `PYTHON_DOWNLOAD_CACHE` = `false` to disable caching public pip HTTP downloads across runs.
 
-All 6 builder slots are **PENDING** L1/L2/L3 verification in v2 until secrets are added by the owner and builds are dispatched:
-
-| Slot (`track` / `workflow`) | Pin SHA | L0 (Preflight) | L1 (Patch App) | L2 (IPA Artifact) | L3 (Device) |
-|---|---|---|---|---|---|
-| `nx2apple` / `generic` | `3739300556114bcb51937a62c7392464b1196939` | PASS | PENDING | PENDING | PENDING |
-| `nx2apple` / `controls` | `4ab27a53ccb25545fc72dde841320ce5010c399d` | PASS | PENDING | PENDING | PENDING |
-| `standard` / `generic` | `20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a` | PASS | PENDING | PENDING | PENDING |
-| `standard` / `controls` | `20b59b6e59a9b8f060c19cd3894dacf4e5f4d68a` | PASS | PENDING | PENDING | PENDING |
-| `a12z-legacy` / `generic` | `b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14` | PASS | PENDING | PENDING | PENDING |
-| `a12z-legacy` / `controls` | `b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14` | PASS | PENDING | PENDING | PENDING |
+> **Privacy Warning:** In a public repository, GitHub Actions build logs, opted-in caches, and artifacts can be accessed by others, and GoFile links are public until their ~5-hour folder expiry. Keep your repository **Private** (or use private secrets and `GOFILE_UPLOAD=false`) when building personal game dumps. Never commit `prod.keys`, certificates, or game packages to Git.
 
 ---
 
-## Quick Start for Repository Owner
+## Running a Build from Your Phone
 
-1. Open **Settings -> Secrets and variables -> Actions** in `YillBrealone/nxnative-pocket-builder-v2`.
-2. Add **`Keys_URL`** (required) and **`Game_URL`** (plus optional **`Update_URL`** / **`DLC_URL`**) as **Repository secrets** so your URLs are never exposed in public `workflow_dispatch` inputs.
-3. Add **`UPSTREAM_TRACKER_TOKEN`** if you want `.github/workflows/track-upstreams.yml` to open candidate pin-update PRs.
-4. Optionally set Actions variable **`GOFILE_UPLOAD=false`** if you only want 1-day GitHub Actions ZIP artifacts and no 5-hour GoFile uploads.
-5. Open **Actions**, choose **NxNative - Generic IPA Builder** or **NxNative - Controls Editor Test**, click **Run workflow** on `main`, leave URL fields blank to use your saved secrets, and run **Build IPA (Default)**.
-
----
-
-## Scope, Quarantined Experiments & Rollback
-
-- **Pocket settings experiment (`experiments/pocket-settings/`):** **Inactive and unvalidated.** Extracted for reference only from v1 `pocket-settings-test` (`02ecefb72cb8`); run 10 passed its source-set guard and applied the update, but failed a CPU regression assertion pre-Xcode with no IPA produced. No active workflow references it.
-- **LEGO diagnostics:** Intentionally **not migrated** to v2.
-- **Rollback safety:** The original v1 repository (`YillBrealone/nxnative-pocket-builder` @ `5c0a3f800c809841ea8508bead2e5bbb8f8b73a5`) remains completely **untouched** as an immediate rollback baseline.
+1. Open **Actions** and select one of the 4 builder workflows above.
+2. Tap **Run workflow**:
+   - **build_mode**:
+     - `Build IPA (Default)` — Compiles shaders and builds the unsigned `.ipa`.
+     - `Survey Only (Fast 2-min compatibility check)` — Runs a fast ~2-minute compatibility survey and prints the report in the workflow summary before spending time on shader compilation.
+   - **romfs_mode**:
+     - `bundle (Full all-in-one IPA - Default)` — Packs `RomFS` directly inside the `.ipa`.
+     - `separate (IPA without bundled RomFS; size varies)` — Uploads `RomFS.img` early (artifact + optional GoFile mirror) and builds a small `.ipa` without embedded game assets. After sideloading the `.ipa`, rename `RomFS.img` to `romfs.img` inside the app's `Documents` folder.
+   - **game_url / update_url / dlc_url**: Paste Google Drive file/folder links or direct HTTPS URLs (or leave blank to use `Game_URL` / `Update_URL` / `DLC_URL` secrets).
+3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
 
-## Documentation
+## Using the Touch Controls Layout Editor (NX2Apple & Controls Editor Workflows)
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Repository layout, manifest/tracker design, security boundaries, and validation gates.
-- [`docs/MIGRATION.md`](docs/MIGRATION.md) — v1 -> v2 provenance, SHA-256 verification, upstream commit drift, what was excluded, and owner post-cutover steps.
-- [`experiments/pocket-settings/README.md`](experiments/pocket-settings/README.md) — Status and re-audit requirements for the quarantined Pocket settings steps.
-- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — Step-by-step build and runtime troubleshooting guide.
+1. Launch your installed game on iPhone or iPad.
+2. Tap the **Menu (`...`)** button and choose **Edit Touch Layout...**.
+3. Drag any control to reposition it, adjust **Size** (`50%` – `175%`), **Hide** unused buttons, toggle **Split ABXY** or **Split D-Pad**, or tap **+ Macro** to add up to 4 custom combo/hold/turbo buttons.
+4. Layouts are saved per orientation (Landscape & Portrait) and per control mode (`2D` / `3D`). Tap **Reset** at any time to restore defaults.
+
+---
+
+## Upstream Engine Tracking & Governance
+
+All pinned upstream commits live in [`manifests/engines.json`](manifests/engines.json) and are enforced by [`tools/preflight.py`](tools/preflight.py):
+
+- **Linux L0 Preflight (`preflight.yml`)**: Runs in seconds on every push and PR — zero macOS runner cost — validating manifest/workflow SHA parity, pinned action SHAs, secret hygiene, English-only host/workflow strings, and Python syntax.
+- **Daily Upstream Tracker (`track-upstreams.yml`)**: Checks `LNPANDY/NX2Apple@main`, `seedds/nxnative@main`, and `widmonstertony/nxnative@ios16-ios17-compat` daily (or on manual dispatch), verifies clean patch application (`tools/apply_touch_editor.py --check` + `tools/apply_pocket_upgrades.py`), and opens a **candidate pull request** (`upstream/<track>-<slot>`) for human review. Candidate PRs are never auto-merged.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/MIGRATION.md`](docs/MIGRATION.md), and [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) for deeper technical details.
