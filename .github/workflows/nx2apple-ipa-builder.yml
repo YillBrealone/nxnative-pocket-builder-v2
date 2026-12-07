@@ -12,7 +12,7 @@ on:
           - "Build IPA (Default)"
           - "Survey Only (Fast 2-min compatibility check)"
       controls_editor:
-        description: "Include in-game Touch Controls Layout Editor (drag/resize/hide + up to 4 macro buttons)"
+        description: "Include in-game Touch Controls Layout Editor (drag, 40%-400% size, 15%-100% opacity, Split ABXY + up to 12 macro buttons)"
         required: false
         type: boolean
         default: true
