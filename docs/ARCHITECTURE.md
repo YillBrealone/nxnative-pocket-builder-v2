@@ -2,7 +2,7 @@
 
 ## Design Goals
 
-1. **Modular, Syncable Engine Workflows**: Instead of embedding 4,400+ lines of inline Python and whole-file SHA-256 source locks inside one monolithic YAML file, `v2` separates the three upstream NxNative engine tracks plus the Controls Touch Layout Editor into clean ~300-line workflows backed by reusable Python tools under `tools/` and Git-format patches under `patches/`.
+1. **Modular, Syncable Engine Workflows**: Instead of embedding 4,400+ lines of inline Python and whole-file SHA-256 source locks inside one monolithic YAML file, `v2` separates the three upstream NxNative engine tracks into clean ~300-line workflows backed by reusable Python tools under `tools/` and Git-format patches under `patches/`; the Touch Controls Layout Editor rides along as a patch set rather than a workflow of its own.
 2. **Upstream-Safe Patching**: Pocket Builder host upgrades (`tools/apply_pocket_upgrades.py`) and the Touch Controls Layout Editor (`tools/apply_touch_editor.py` + `git apply --3way`) validate structural post-conditions (brace parity, required C/Swift symbols, `py_compile`, and zero literal Han characters in host UI sources) rather than brittle whole-file SHA-256 hashes, allowing daily upstream commits to land cleanly.
 3. **Zero-Cost Linux Static Gate (`Preflight L0`)**: Every push and pull request runs `tools/preflight.py` on `ubuntu-24.04` in seconds without consuming `xcode-27` macOS runner minutes or requiring game secrets.
 4. **Controlled Upstream Tracking**: `tools/track_upstream.py` and `.github/workflows/track-upstreams.yml` inspect live upstream HEADs, verify patch compatibility on candidate pins, and open manual-review pull requests (`upstream/<track>-<slot>`), never auto-merging.
@@ -15,8 +15,7 @@
 .github/
   pull_request_template.md
   workflows/
-    nx2apple-ipa-builder.yml           # Primary Metal 4 builder (LNPANDY/NX2Apple + optional Controls Editor)
-    controls-editor.yml                # Dedicated NX2Apple + Touch Controls Layout Editor builder
+    nx2apple-ipa-builder.yml           # Primary Metal 4 builder (LNPANDY/NX2Apple + Touch Controls Layout Editor, on by default)
     nxnative-standard-ipa-builder.yml  # Pure upstream seedds/nxnative builder
     nxnative-compat-ipa-builder.yml    # iOS/iPadOS 16.1, 17.0 (Classic Metal 3 + BC fallback) & 26.0 builder
     preflight.yml                      # Linux L0 static validator
@@ -25,7 +24,7 @@ docs/
   ARCHITECTURE.md
   MIGRATION.md
 manifests/
-  engines.json                         # Canonical 40-char SHA pins for all 3 tracks and 4 builder slots
+  engines.json                         # Canonical 40-char SHA pins for all 3 tracks and their builder workflows
 patches/
   nx2apple-touch-editor/
     touch-controls-editor.patch        # Full-index 3-way Git patch for DmPadGeometry.h, DmGamepad.m, DmGameMenu.h, GameMenu.swift & tests
@@ -51,7 +50,7 @@ TROUBLESHOOTING.md
 
 ## Engine Tracks & Toolchain Alignment
 
-All 4 builder workflows run on GitHub's `xcode-27` image with `DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer` and `.NET 10.0.x`:
+All 3 builder workflows run on GitHub's `xcode-27` image with `DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer` and `.NET 10.0.x`:
 
 1. **`nx2apple` (`LNPANDY/NX2Apple@main`)**
    - Synced via `python tools/engine.py sync` onto its pinned `seedds/nxnative` base (`.upstream-ref`) plus the NX2Apple patch queue.

@@ -23,7 +23,7 @@
 ## 3. Choosing Between NX2Apple, Standard, and Compat Workflows
 
 - **Modern devices (iPhone 15 Pro / 16 / 17, M1/M2/M3/M4 iPads on iOS/iPadOS 26+)**:
-  - Start with **`NxNative - NX2Apple IPA Builder`** (or **`NxNative - Controls Touch Layout Editor`**).
+  - Start with **`NxNative - NX2Apple IPA Builder`**.
   - If a newly updated upstream game regresses under a fork patch, test **`NxNative - Standard IPA Builder`** (`seedds/nxnative`) to isolate fork vs. upstream behavior.
 - **Older devices or iOS/iPadOS 16.1 / 17.0 (2020 iPad Pro A12Z, iPhone 15 non-Pro or older, M1/M2 iPads on iPadOS 16/17)**:
   - Use **`NxNative - Compat (iOS 16/17 & Metal 3) IPA Builder`**.

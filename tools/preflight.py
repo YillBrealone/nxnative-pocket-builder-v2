@@ -5,9 +5,8 @@ Runs in seconds on Linux without macOS runners, Xcode, secrets, or game data.
 Checks:
 1. `manifests/engines.json` schema, 40-char commit SHA pins, and required tracks.
 2. Exact synchronization between `manifests/engines.json` and the `ref:` pins inside
-   the 4 builder workflows (`nx2apple-ipa-builder.yml`,
-   `nxnative-standard-ipa-builder.yml`, `nxnative-compat-ipa-builder.yml`,
-   and `controls-editor.yml`).
+   the 3 builder workflows (`nx2apple-ipa-builder.yml`,
+   `nxnative-standard-ipa-builder.yml`, `nxnative-compat-ipa-builder.yml`).
 3. GitHub Actions workflow syntax & supply-chain rules:
    - Every `uses:` reference is pinned to an immutable 40-char commit SHA.
    - Only documented secret names are referenced.
@@ -56,12 +55,10 @@ WORKFLOW_SLOT_FILES = {
     "nx2apple": WORKFLOWS_DIR / "nx2apple-ipa-builder.yml",
     "standard": WORKFLOWS_DIR / "nxnative-standard-ipa-builder.yml",
     "compat": WORKFLOWS_DIR / "nxnative-compat-ipa-builder.yml",
-    "controls": WORKFLOWS_DIR / "controls-editor.yml",
 }
 
 SLOT_EXPECTED_TRACK = {
     "nx2apple": "nx2apple",
-    "controls": "nx2apple",
     "standard": "standard",
     "compat": "compat",
 }

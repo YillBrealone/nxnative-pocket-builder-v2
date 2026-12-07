@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       track:
-        description: "Engine track to check (or 'all' for all 4 workflow slots)"
+        description: "Engine track to check (or 'all' for all 3 tracked engines)"
         required: true
         type: choice
         default: "all"
@@ -16,13 +16,12 @@ on:
           - "standard"
           - "compat"
       slot:
-        description: "Workflow slot when checking nx2apple ('nx2apple' or 'controls')"
+        description: "Workflow slot (kept for API compatibility: each engine track now has exactly one)"
         required: false
         type: choice
         default: "nx2apple"
         options:
           - "nx2apple"
-          - "controls"
       target_sha:
         description: "Optional explicit 40-char commit SHA (single-track dispatch only)"
         required: false
@@ -44,8 +43,6 @@ jobs:
         include:
           - track: nx2apple
             slot: nx2apple
-          - track: nx2apple
-            slot: controls
           - track: standard
             slot: standard
           - track: compat
