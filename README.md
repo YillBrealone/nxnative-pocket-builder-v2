@@ -76,6 +76,17 @@ Tick **`skip_launcher`** when dispatching and the app goes into the game at once
 
 Settings that are read once when the game boots (frame rate, render scale, TV resolution, language, upscaling, HDR, LAN play) are the launcher's, so with the launcher skipped they come from the saved choices or from `env.txt`. To get the launcher back, untick `skip_launcher` and rebuild, or put `DM_LAUNCHER=1` in `Documents/env.txt`.
 
+### Switching per launch, without rebuilding
+
+`Documents/env.txt` wins over the file baked into the app, so **one build covers both habits**:
+
+| Want | Put this line in `Documents/env.txt` |
+| --- | --- |
+| Straight into the game | `DM_LAUNCHER=0` |
+| Settings screen first | `DM_LAUNCHER=1` |
+
+Then fully close the app (swipe it away in the app switcher) and open it again - the choice is read at launch. The app's folder is visible in the Files app (**On My iPhone/iPad -> the app's name -> `env.txt`**, create it if it is not there), so switching costs a few taps and no rebuild. The baked `skip_launcher` value only decides what happens when that file says nothing.
+
 ---
 
 ## Multiplayer
