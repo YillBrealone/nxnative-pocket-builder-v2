@@ -29,7 +29,6 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 
 SLOT_WORKFLOWS = {
     "nx2apple": WORKFLOWS_DIR / "nx2apple-ipa-builder.yml",
-    "controls": WORKFLOWS_DIR / "controls-editor.yml",
     "standard": WORKFLOWS_DIR / "nxnative-standard-ipa-builder.yml",
     "compat": WORKFLOWS_DIR / "nxnative-compat-ipa-builder.yml",
 }
@@ -110,7 +109,7 @@ def run_dry_check(manifest: dict) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check or update a single upstream engine pin.")
     parser.add_argument("--track", choices=("nx2apple", "standard", "compat"))
-    parser.add_argument("--slot", choices=("nx2apple", "controls", "standard", "compat"))
+    parser.add_argument("--slot", choices=("nx2apple", "standard", "compat"))
     parser.add_argument("--target-sha", default="", help="Explicit 40-char commit SHA (defaults to branch HEAD)")
     parser.add_argument("--write", action="store_true", help="Write updated pin to manifest and workflow YAML")
     parser.add_argument("--dry-run", action="store_true", help="Check all tracks against live GitHub HEADs")

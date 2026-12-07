@@ -183,7 +183,7 @@ def cmd_prebuild_summary(args: argparse.Namespace) -> None:
     if os.environ.get("NX2_UPSTREAM_PIN"):
         lines.append(f"- NX2Apple upstream base: `{os.environ['NX2_UPSTREAM_PIN'][:12]}`")
     if args.controls_editor == "true":
-        lines.append("- Touch Controls Layout Editor: **enabled** (`Edit Touch Layout...` available in the in-game menu)")
+        lines.append("- Touch Controls Layout Editor: **enabled** (`Edit Touch Layout` in the in-game menu, or on the pad bar when the layout has no menu)")
     lines.append(
         "- Privacy note: Bundled IPAs and separate RomFS artifacts contain your game data. "
         "Set repository variable `GOFILE_UPLOAD=false` to disable external GoFile mirrors.\n\n"

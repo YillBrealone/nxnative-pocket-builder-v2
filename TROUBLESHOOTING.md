@@ -23,7 +23,7 @@
 ## 3. Choosing Between NX2Apple, Standard, and Compat Workflows
 
 - **Modern devices (iPhone 15 Pro / 16 / 17, M1/M2/M3/M4 iPads on iOS/iPadOS 26+)**:
-  - Start with **`NxNative - NX2Apple IPA Builder`** (or **`NxNative - Controls Touch Layout Editor`**).
+  - Start with **`NxNative - NX2Apple IPA Builder`**.
   - If a newly updated upstream game regresses under a fork patch, test **`NxNative - Standard IPA Builder`** (`seedds/nxnative`) to isolate fork vs. upstream behavior.
 - **Older devices or iOS/iPadOS 16.1 / 17.0 (2020 iPad Pro A12Z, iPhone 15 non-Pro or older, M1/M2 iPads on iPadOS 16/17)**:
   - Use **`NxNative - Compat (iOS 16/17 & Metal 3) IPA Builder`**.
@@ -47,6 +47,12 @@ If a daily `upstream/<track>-<slot>` PR fails **Preflight (L0)**:
 - Inspect the `Validate candidate with L0 preflight` step log.
 - If `LNPANDY/NX2Apple` refactored `DmGamepad.m` or `GameMenu.swift` around a Touch Controls Editor hunk, run locally:
   ```bash
-  python3 tools/apply_touch_editor.py --engine-dir /path/to/synced/engine --check
+  python3 tools/apply_touch_editor.py --engine-dir /path/to/synced/engine --variant nx2apple --check
   ```
   refresh `patches/nx2apple-touch-editor/touch-controls-editor.patch`, and re-run `python3 tools/preflight.py`.
+
+If the **Compat** track reports that a compat host patch no longer applies (`compat-modern.patch`, `compat-classic.patch` or `compat-legacy-inc.patch`), the upstream fork changed `DmGamepad.m`, `DmGamepad_legacy.inc`, `DmGameMenu.h` or `GameMenu.swift` around an editor anchor:
+  ```bash
+  python3 tools/apply_touch_editor.py --engine-dir /path/to/compat-repo --variant auto --check
+  ```
+  apply it to a scratch copy of the tree, refresh the matching patch under `patches/compat-touch-editor/`, then re-run `python3 tools/preflight.py`. `--variant auto` prints which variant it picked (`compat` or `compat-classic`), so check the log before editing patches.
