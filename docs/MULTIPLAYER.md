@@ -6,6 +6,16 @@ it on, and what is out of reach.
 
 ---
 
+## Play in five steps
+
+1. **Same build on both devices.** Install the IPA on each one (each is signed for its own device). Both need the same game, the same game version, and the NX2Apple or Standard build - the Compat build has no networking.
+2. **Same network.** Put both devices on the same Wi-Fi. Playing between two homes? Put them on one mesh VPN first, as in [Playing over the internet](#playing-over-the-internet).
+3. **Allow local networking.** The first time LAN play runs, iOS asks for *Local Network* access: allow it. If it was denied, re-enable it in Settings -> Privacy & Security -> Local Network -> the app.
+4. **Turn LAN play on.** In the app, open the game's settings -> **Controls** -> **LAN play** and switch it on, then press Play. A build made with `lan_play` already has it on, and the row reads *Set by an env file*.
+5. **Use the game's own menu.** In game, open its local-wireless / LAN mode: one player creates a room, the rest pick it from the list. If a room never appears, put the other device's address under **Players on this network** (same settings screen, shown once LAN play is on).
+
+---
+
 ## What each workflow can do
 
 | | **NX2Apple IPA Builder** | **Standard IPA Builder** | **Compat (iOS 16/17 & Metal 3)** |
@@ -107,6 +117,17 @@ The traffic stays between the devices (or through your VPN): no Nintendo server 
 no account or online subscription is used.
 
 ---
+
+### `DM_NETWORK=online`, for games with their own servers
+
+The engine has a third value the launcher never offers: `online` opens unrestricted IPv4 sockets
+and turns on DNS, for a game that talks to servers of its own over the internet. It does **not**
+enable LAN play - local wireless needs `lan` exactly - and it does not reach Nintendo's service.
+Set it by hand in `Documents/env.txt` if a specific game needs it:
+
+```text
+DM_NETWORK=online
+```
 
 ## What is not implemented
 
