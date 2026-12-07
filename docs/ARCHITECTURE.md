@@ -23,6 +23,7 @@
 docs/
   ARCHITECTURE.md
   MIGRATION.md
+  MULTIPLAYER.md                       # LAN play (local wireless), mesh-VPN play over the internet, and the Compat track's limits
 manifests/
   engines.json                         # Canonical 40-char SHA pins for all 3 tracks and their builder workflows
 patches/

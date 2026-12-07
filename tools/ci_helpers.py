@@ -9,6 +9,7 @@ Subcommands:
 - `stage-shader-cache`: Copy safe compiled iOS shader outputs (`ios`, `cache`, `pso_pairs.tsv`)
 - `verify-romfs-handoff`: Validate `nxnative-romfs-handoff.json` and export `ROMFS_IMAGE_PATH`
 - `inspect-ipa`: Verify IPA structure, compute SHA-256, and append installation notes to summary
+- `lan-env`: Write the bundled `dm/env.txt` that turns LAN play on (and names peers) without a rebuild
 - `upload-gofile`: Upload an IPA or separate `RomFS.img` to an expiring (~5h) GoFile guest folder
 - `redact-logs`: Scrub URLs, IDs, and `prod.keys` values from engine build/survey text logs
 - `export-classic-compat`: Export `widmonstertony/nxnative` classic iOS 16/17 tree (Python 3.11+ safe)
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -184,6 +186,15 @@ def cmd_prebuild_summary(args: argparse.Namespace) -> None:
         lines.append(f"- NX2Apple upstream base: `{os.environ['NX2_UPSTREAM_PIN'][:12]}`")
     if args.controls_editor == "true":
         lines.append("- Touch Controls Layout Editor: **enabled** (`Edit Touch Layout` in the in-game menu, or on the pad bar when the layout has no menu)")
+    if args.lan_play == "true":
+        peers = (args.lan_peers or "").strip()
+        lines.append(
+            "- LAN play: **baked in on** (`DM_NETWORK=lan`"
+            + (f", peers `{peers}`" if peers else ", peers found on Wi-Fi")
+            + "); the launcher locks the LAN play row while it is baked in, and `DM_NETWORK=off` in the app's `Documents/env.txt` turns it back off"
+        )
+    elif args.lan_play == "false":
+        lines.append("- LAN play: off (turn it on in the app, or rebuild with `lan_play` checked)")
     lines.append(
         "- Privacy note: Bundled IPAs and separate RomFS artifacts contain your game data. "
         "Set repository variable `GOFILE_UPLOAD=false` to disable external GoFile mirrors.\n\n"
@@ -308,7 +319,20 @@ def cmd_inspect_ipa(args: argparse.Namespace) -> None:
     digest = sha.hexdigest()
     append_env("IPA_SHA256", digest)
 
+    lan_note: str | None = None
     with zipfile.ZipFile(ipa) as z:
+        if args.expect_lan:
+            candidates = [n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/(?:.*/)?env\.txt", n)]
+            found = [n for n in candidates if b"DM_NETWORK=lan" in z.read(n)]
+            if found:
+                lan_note = f"- LAN play: **baked in** (`{found[0].split('/', 2)[-1]}` sets `DM_NETWORK=lan`)"
+                print(f"Verified LAN play is baked in: {found[0]}")
+            else:
+                lan_note = (
+                    "- LAN play: **requested but not baked in** - this engine build wrote no `env.txt` with "
+                    "`DM_NETWORK=lan`; turn LAN play on in the app instead."
+                )
+                print("::warning title=LAN play not baked in::no bundled env.txt with DM_NETWORK=lan inside the IPA")
         plists = [n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
         if len(plists) != 1:
             raise RuntimeError(f"Unexpected IPA bundle structure (found {len(plists)} Info.plist files)")
@@ -324,6 +348,8 @@ def cmd_inspect_ipa(args: argparse.Namespace) -> None:
         f"- File: `{ipa.name}` ({ipa.stat().st_size:,} bytes / `{ipa.stat().st_size / 1e9:.2f} GB`)",
         f"- SHA-256: `{digest}`",
     ]
+    if lan_note:
+        lines.append(lan_note)
     if args.romfs_mode.startswith("separate"):
         lines.append(
             "- Separate RomFS mode: copy `romfs.img` (from the `NxNative-RomFS-*` artifact or GoFile link) "
@@ -332,6 +358,52 @@ def cmd_inspect_ipa(args: argparse.Namespace) -> None:
     lines.append("\n")
     append_summary("\n".join(lines))
     print(f"Verified IPA {ipa.name}: min_os={min_os}, sha256={digest}")
+
+
+def lan_peer_list(text: str) -> list[str]:
+    """Comma-separated IPv4 addresses, in order, without duplicates (DM_LAN_PEERS)."""
+    peers: list[str] = []
+    for raw in re.split(r"[,\s]+", (text or "").strip()):
+        if not raw:
+            continue
+        try:
+            addr = ipaddress.ip_address(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"LAN peer {raw!r} is not an IP address ({exc})") from exc
+        if addr.version != 4:
+            raise RuntimeError(f"LAN peer {raw!r} is not IPv4: the engine's peer list takes IPv4 addresses only")
+        # The engine compares peers by their text form and rejects anything not on a link-local subnet.
+        if addr.is_loopback or addr.is_unspecified:
+            raise RuntimeError(f"LAN peer {raw!r} cannot be a loopback or unspecified address")
+        if str(addr) not in peers:
+            peers.append(str(addr))
+    return peers
+
+
+def cmd_lan_env(args: argparse.Namespace) -> None:
+    """The bundled environment file (dm/env.txt) that turns LAN play on, with optional fixed peers.
+
+    The app reads its bundled dm/env.txt first and the user's Documents/env.txt over it, so this
+    sets the shipped default without taking the setting away from the player.
+    """
+    peers = lan_peer_list(args.peers)
+    out = args.out.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Written by Pocket Builder: LAN play is on for this build (local wireless over the same network).",
+        "# The launcher shows the LAN play row as 'Set by an env file' and locks it while this line is here;",
+        "# to turn LAN play off without a rebuild, put DM_NETWORK=off in Documents/env.txt in the app's folder.",
+        "DM_NETWORK=lan",
+    ]
+    if peers:
+        lines.append("DM_LAN_PEERS=" + ",".join(peers))
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"LAN play defaults: {out} ({'peers ' + ','.join(peers) if peers else 'Wi-Fi discovery only'}; the launcher locks the row while it is set)")
+    append_summary(
+        f"- LAN play defaults written: `{out.name}` (`DM_NETWORK=lan`"
+        + (f", peers `{','.join(peers)}`" if peers else ", peers discovered on Wi-Fi")
+        + ")\n"
+    )
 
 
 def cmd_upload_gofile(args: argparse.Namespace) -> None:
@@ -574,6 +646,8 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--romfs-mode", required=True)
     p_pre.add_argument("--shader-cache", default="false")
     p_pre.add_argument("--controls-editor", default="false")
+    p_pre.add_argument("--lan-play", default="")
+    p_pre.add_argument("--lan-peers", default="")
     p_pre.set_defaults(func=cmd_prebuild_summary)
 
     p_sh = sub.add_parser("shader-hash")
@@ -591,9 +665,15 @@ def main(argv: list[str] | None = None) -> int:
     p_romfs = sub.add_parser("verify-romfs-handoff")
     p_romfs.set_defaults(func=cmd_verify_romfs_handoff)
 
+    p_lan = sub.add_parser("lan-env")
+    p_lan.add_argument("--out", type=Path, required=True, help="Path of the env.txt to write (bundled dm/env.txt)")
+    p_lan.add_argument("--peers", default="", help="Comma-separated IPv4 addresses of the other players (DM_LAN_PEERS)")
+    p_lan.set_defaults(func=cmd_lan_env)
+
     p_ipa = sub.add_parser("inspect-ipa")
     p_ipa.add_argument("--ipa", type=Path, required=True)
     p_ipa.add_argument("--romfs-mode", required=True)
+    p_ipa.add_argument("--expect-lan", action="store_true", help="Require the bundled env.txt to carry DM_NETWORK=lan")
     p_ipa.set_defaults(func=cmd_inspect_ipa)
 
     p_gf = sub.add_parser("upload-gofile")

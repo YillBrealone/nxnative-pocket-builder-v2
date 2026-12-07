@@ -48,6 +48,7 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
      - `bundle (Full all-in-one IPA - Default)` — Packs `RomFS` directly inside the `.ipa`.
      - `separate (IPA without bundled RomFS; size varies)` — Uploads `RomFS.img` early (artifact + optional GoFile mirror) and builds a small `.ipa` without embedded game assets. After sideloading the `.ipa`, rename `RomFS.img` to `romfs.img` inside the app's `Documents` folder.
    - **game_url / update_url / dlc_url**: Paste Google Drive file/folder links or direct HTTPS URLs (or leave blank to use `Game_URL` / `Update_URL` / `DLC_URL` secrets).
+   - **lan_play / lan_peers** (NX2Apple & Standard only): bake local-wireless multiplayer into the app, optionally with the other players' IPv4 addresses. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
@@ -60,6 +61,17 @@ Available in **NX2Apple IPA Builder** (`controls_editor`, on by default) and **C
 2. Tap the **Menu (`...`)** button and choose **Edit Touch Layout**.
 3. Drag any control to reposition it, set **Size** from `40%` to `400%` (per control or for everything), fade controls down to `15%` opacity, toggle **Split ABXY**, or add up to **12** custom macro buttons (each with its own 16-button picker, `Hold` / `Toggle` / `Turbo` mode, label and size).
 4. Your layout is saved as soon as you leave the editor and is restored on the next launch. Tap a value to reset it to `100%`, or use **Reset** / **Cancel** / **Done** in the compact bar.
+
+---
+
+## Multiplayer
+
+- **Same device**: several controllers at once (local co-op, split screen) in every workflow.
+- **LAN play / local wireless**: games' local-wireless modes over your Wi-Fi, up to 8 players, in the **NX2Apple** and **Standard** builds. Turn on **LAN play** in the app, or pass `lan_play: true` (plus optional `lan_peers`) when dispatching. Peers are found over Wi-Fi or by IPv4 address, and the protocol interoperates with Switches running `ldn_mitm`.
+- **Over the internet**: put the devices on the same mesh VPN (Tailscale, ZeroTier) and they behave like one network - no code changes needed.
+- **Not available**: Nintendo's own online service, and any networking in the **Compat** track, whose engine fork has no `ldn` or socket service.
+
+Full details, step by step: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 
 ---
 
