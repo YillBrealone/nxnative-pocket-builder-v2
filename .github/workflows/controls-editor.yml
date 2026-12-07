@@ -127,7 +127,7 @@ jobs:
           echo "WORKFLOW_REV=${GITHUB_WORKFLOW_SHA:-unknown}" >> "$GITHUB_ENV"
           echo "NX2_UPSTREAM_PIN=$(tr -d '\r\n' < .upstream-ref)" >> "$GITHUB_ENV"
           python tools/engine.py sync
-          python "$PB_ROOT/tools/apply_touch_editor.py" --engine-dir "$PWD/engine"
+          python "$PB_ROOT/tools/apply_touch_editor.py" --engine-dir "$PWD/engine" --variant nx2apple
           for dir in dm scripts docs ref; do
             if [[ -e "engine/$dir" ]]; then
               rm -rf "$dir"

@@ -15,7 +15,7 @@ Open the **Actions** tab and pick the workflow matching your device and goal:
 | **NxNative - NX2Apple IPA Builder** (`nx2apple-ipa-builder.yml`) | `LNPANDY/NX2Apple@main` | iPhone 15 Pro / Pro Max, iPhone 16 / 17 series, M-series iPads (iOS/iPadOS 26+, Metal 4) | **Recommended default** for modern devices. Includes fork patch queue + optional **Touch Controls Layout Editor** (`controls_editor: true` by default). |
 | **NxNative - Controls Touch Layout Editor** (`controls-editor.yml`) | `LNPANDY/NX2Apple@main` | iPhone 15 Pro+ / M-series iPads (iOS/iPadOS 26+, Metal 4) | Dedicated workflow that always installs & unit-tests the in-game **Touch Controls Layout Editor** (drag, resize, hide, split ABXY/D-pad, up to 4 custom macro/turbo buttons). |
 | **NxNative - Standard IPA Builder** (`nxnative-standard-ipa-builder.yml`) | `seedds/nxnative@main` | iPhone 15 Pro+ / M-series iPads (iOS/iPadOS 26+, Metal 4) | Pure upstream `seedds/nxnative` reference engine without fork patch queue, for A/B testing against upstream behavior. |
-| **NxNative - Compat (iOS 16/17 & Metal 3) IPA Builder** (`nxnative-compat-ipa-builder.yml`) | `widmonstertony/nxnative@ios16-ios17-compat` | 2020 iPad Pro (A12Z), M1/M2 iPads on iPadOS 16.1 / 17.0, iPhone 15 or older (Classic Metal 3 + BC fallback), plus iOS 26 Metal 4 | Coherent classic engine/shader-translator export (`minimum_ios`: `16.1` or `17.0`; `legacy_target`: `m2` or `a10x`) with 100% English host UI. |
+| **NxNative - Compat (iOS 16/17 & Metal 3) IPA Builder** (`nxnative-compat-ipa-builder.yml`) | `widmonstertony/nxnative@ios16-ios17-compat` | 2020 iPad Pro (A12Z), M1/M2 iPads on iPadOS 16.1 / 17.0, iPhone 15 or older (Classic Metal 3 + BC fallback), plus iOS 26 Metal 4 | Coherent classic engine/shader-translator export (`minimum_ios`: `16.1` or `17.0`; `legacy_target`: `m2` or `a10x`) with 100% English host UI, plus the same optional **Touch Controls Layout Editor** (`controls_editor: true` by default) on *both* renderer modes. |
 
 ---
 
@@ -53,12 +53,14 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
 
 ---
 
-## Using the Touch Controls Layout Editor (NX2Apple & Controls Editor Workflows)
+## Using the Touch Controls Layout Editor (NX2Apple, Controls Editor & Compat Workflows)
+
+Available in **NX2Apple IPA Builder** (`controls_editor`, on by default), **Controls Touch Layout Editor** (always on) and **Compat (iOS 16/17 & Metal 3) IPA Builder** (`controls_editor`, on by default — the Metal 3 `16.1`/`17.0` and Metal 4 `26.0` modes both carry it).
 
 1. Launch your installed game on iPhone or iPad.
-2. Tap the **Menu (`...`)** button and choose **Edit Touch Layout...**.
-3. Drag any control to reposition it, adjust **Size** (`50%` – `175%`), **Hide** unused buttons, toggle **Split ABXY** or **Split D-Pad**, or tap **+ Macro** to add up to 4 custom combo/hold/turbo buttons.
-4. Layouts are saved per orientation (Landscape & Portrait) and per control mode (`2D` / `3D`). Tap **Reset** at any time to restore defaults.
+2. Tap the **Menu (`...`)** button and choose **Edit Touch Layout**.
+3. Drag any control to reposition it, set **Size** from `40%` to `400%` (per control or for everything), fade controls down to `15%` opacity, toggle **Split ABXY**, or add up to **12** custom macro buttons (each with its own 16-button picker, `Hold` / `Toggle` / `Turbo` mode, label and size).
+4. Your layout is saved as soon as you leave the editor and is restored on the next launch. Tap a value to reset it to `100%`, or use **Reset** / **Cancel** / **Done** in the compact bar.
 
 ---
 

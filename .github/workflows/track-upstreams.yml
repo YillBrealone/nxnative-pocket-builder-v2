@@ -113,9 +113,19 @@ jobs:
             git clone --depth=1 "https://github.com/LNPANDY/NX2Apple.git" /tmp/nx2-verify
             git -C /tmp/nx2-verify checkout -q "${{ steps.track.outputs.new_sha }}"
             (cd /tmp/nx2-verify && python3 tools/engine.py sync)
-            python3 tools/apply_touch_editor.py --engine-dir /tmp/nx2-verify/engine --check
+            python3 tools/apply_touch_editor.py --engine-dir /tmp/nx2-verify/engine --variant nx2apple --check
             python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/nx2-verify/engine --no-romfs-hook
             rm -rf /tmp/nx2-verify
+          fi
+          if [[ "${{ matrix.track }}" == "compat" ]]; then
+            echo "Verifying Touch Controls Editor compat patches on new compat pin..."
+            git init -q /tmp/compat-heal-verify
+            git -C /tmp/compat-heal-verify remote add origin "https://github.com/widmonstertony/nxnative.git"
+            git -C /tmp/compat-heal-verify fetch --depth=1 -q origin "${{ steps.track.outputs.new_sha }}"
+            git -C /tmp/compat-heal-verify checkout -q FETCH_HEAD
+            python3 tools/apply_touch_editor.py --engine-dir /tmp/compat-heal-verify --variant auto --check
+            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/compat-heal-verify --no-romfs-hook
+            rm -rf /tmp/compat-heal-verify
           fi
 
       - name: Open or update candidate pull request (manual review required)

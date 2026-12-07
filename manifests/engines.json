@@ -15,7 +15,14 @@
         "controls": "100a5f2fe9e5ec6425ac80c54e3ea555ca089baf"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
-      "notes": "Primary iPhone 15 Pro+ / Apple Silicon Metal 4 engine with fork patch queue and in-game Touch Controls Layout Editor."
+      "notes": "Primary iPhone 15 Pro+ / Apple Silicon Metal 4 engine with fork patch queue and in-game Touch Controls Layout Editor.",
+      "touch_editor": {
+        "patch": "patches/nx2apple-touch-editor/touch-controls-editor.patch",
+        "variant": "nx2apple",
+        "workflow_input": "controls_editor",
+        "default": true,
+        "notes": "Native NX2Apple edition: DmPadGeometry.h, DmGamepad.m, DmGameMenu.h, GameMenu.swift and the pad_geometry tests."
+      }
     },
     "standard": {
       "label": "Standard Upstream (seedds/nxnative)",
@@ -25,7 +32,12 @@
         "standard": "1005f7ef3825ab3bd51bad38c85ca85f315f095a"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
-      "notes": "Upstream reference engine without fork patch queue."
+      "notes": "Upstream reference engine without fork patch queue.",
+      "touch_editor": {
+        "patch": null,
+        "variant": null,
+        "notes": "Upstream reference engine; the Touch Controls Layout Editor is not installed here."
+      }
     },
     "compat": {
       "label": "Compat (iOS 16/17 Classic Metal 3 + BC fallback & iOS 26)",
@@ -35,7 +47,24 @@
         "compat": "117bfe2bc5e858e1d6d9f899b84b7600577c565d"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
-      "notes": "Older-device compatibility engine supporting iOS/iPadOS 16.1 & 17.0 Classic Metal 3 + BC fallback (A12Z / M1 / M2 / iPhone 15 or older) and iOS 26 Metal 4."
+      "notes": "Older-device compatibility engine supporting iOS/iPadOS 16.1 & 17.0 Classic Metal 3 + BC fallback (A12Z / M1 / M2 / iPhone 15 or older) and iOS 26 Metal 4.",
+      "touch_editor": {
+        "patch_dir": "patches/compat-touch-editor",
+        "variants": {
+          "compat": [
+            "compat-shared.patch",
+            "compat-modern.patch",
+            "compat-legacy-inc.patch"
+          ],
+          "compat-classic": [
+            "compat-shared.patch",
+            "compat-classic.patch"
+          ]
+        },
+        "workflow_input": "controls_editor",
+        "default": true,
+        "notes": "iOS 16.1/17.0 Metal 3 renderer compiles DmGamepad_legacy.inc, iOS 26 Metal 4 compiles DmGamepad.m, and the Classic 2D export carries its own DmGamepad.m: each host ships its own patch over the shared DmPadEditor.h + DmPadEditorRuntime.inc."
+      }
     }
   }
 }

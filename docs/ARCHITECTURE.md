@@ -29,9 +29,16 @@ manifests/
 patches/
   nx2apple-touch-editor/
     touch-controls-editor.patch        # Full-index 3-way Git patch for DmPadGeometry.h, DmGamepad.m, DmGameMenu.h, GameMenu.swift & tests
+  compat-touch-editor/
+    DmPadEditor.h                      # The editor's model, cards and layout state (shared by every compat host)
+    DmPadEditorRuntime.inc             # The editor's runtime: draw, drag, cards, macros, persistence (included by each host)
+    compat-shared.patch                # Adds the two files above to dm/ios/Sources
+    compat-modern.patch                # iOS 26 Metal 4 host: DmGamepad.m, DmGameMenu.h, GameMenu.swift
+    compat-classic.patch               # Classic 2D host: its own DmGamepad.m
+    compat-legacy-inc.patch            # iOS 16.1/17.0 Metal 3 host: DmGamepad_legacy.inc
 tools/
   apply_pocket_upgrades.py             # Cross-engine EFAULT retry fix, 100% English host UI localization, stick tuning & separate-RomFS hook
-  apply_touch_editor.py                # 3-way installer & brace/marker verifier for the Touch Controls Layout Editor
+  apply_touch_editor.py                # Variant-aware installer & brace/marker verifier for the Touch Controls Layout Editor (nx2apple | compat | compat-classic | auto)
   ci_helpers.py                        # Toolchain smoke checks, deterministic shader cache hashing, GoFile upload, IPA inspection & log redaction
   preflight.py                         # L0 static validator (manifest/workflow parity, pinned Action SHAs, secret/key hygiene)
   prepare_packages.py                  # Parallel download, archive extraction (RAR/ZIP/7z), NSZ decompression, NCA Title ID probe & IPA naming
@@ -54,3 +61,4 @@ All 4 builder workflows run on GitHub's `xcode-27` image with `DEVELOPER_DIR=/Ap
 3. **`compat` (`widmonstertony/nxnative@ios16-ios17-compat`)**
    - When `minimum_ios` is `16.1` or `17.0`, `tools/ci_helpers.py export-classic-compat` invokes `scripts/build_tonton_ios.py`'s `classic_engine()` to export the coherent Classic Metal 3 engine + shader translator (`DM_IOS_RENDERER=legacy`, `DM_LEGACY_TARGET=m2` or `a10x`), then localizes all Simplified Chinese host UI strings to English.
    - When `minimum_ios` is `26.0`, builds directly from the compatibility branch's modern Metal 4 tree (`DM_IOS_RENDERER=metal4`).
+   - Carries the **Touch Controls Layout Editor** through `patches/compat-touch-editor/`: `tools/apply_touch_editor.py --variant auto` inspects the tree and installs `compat-shared.patch` plus the host patch that matches it — `compat-modern.patch` + `compat-legacy-inc.patch` on the compatibility branch (one `DmGamepad.m` wrapper compiles the Metal 4 host directly and `#include`s `DmGamepad_legacy.inc` for the Metal 3 renderer), and `compat-classic.patch` on the exported Classic 2D tree, which has no `DmGamepad_legacy.inc`, `DmGameMenu.h` or `GameMenu.swift` at all. Each host gets its own menu entry (`GameMenu.swift` row on Metal 4, the on-screen `Edit Touch Layout` pill on Classic), and every patch is idempotent, brace-checked and verified by its own markers.

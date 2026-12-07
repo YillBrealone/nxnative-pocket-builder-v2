@@ -66,6 +66,11 @@ on:
         required: false
         type: boolean
         default: true
+      controls_editor:
+        description: "In-game Touch Controls Layout Editor (drag, resize, fade controls and add macro buttons)"
+        required: false
+        type: boolean
+        default: true
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -163,6 +168,13 @@ jobs:
 
           python "$PB_ROOT/tools/apply_pocket_upgrades.py" --engine-dir "$PWD/engine-src"
 
+      - name: Apply Touch Controls Layout Editor
+        if: inputs.controls_editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/apply_touch_editor.py --engine-dir engine-src --variant auto
+
       - name: Prepare Python download cache key
         id: python_cache_key
         shell: bash
@@ -254,7 +266,8 @@ jobs:
             --track-label "Compat (iOS ${SELECTED_MIN_IOS}, ${SELECTED_RENDERER})" \
             --build-mode "${{ inputs.build_mode }}" \
             --romfs-mode "${{ inputs.romfs_mode }}" \
-            --shader-cache "${{ inputs.shader_cache }}"
+            --shader-cache "${{ inputs.shader_cache }}" \
+            --controls-editor "${{ inputs.controls_editor }}"
 
       - name: Run fast 2-minute compatibility survey (Survey Only mode)
         if: inputs.build_mode == 'Survey Only (Fast 2-min compatibility check)'

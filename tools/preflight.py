@@ -153,6 +153,26 @@ def check_manifest(errors: list[str]) -> dict:
                 errors.append(
                     f"manifests/engines.json: track '{track_id}' workflow_pins.{slot}={sha!r} is not a 40-char lowercase hex SHA"
                 )
+        editor = track.get("touch_editor")
+        if isinstance(editor, dict):
+            patch = editor.get("patch")
+            if isinstance(patch, str) and not (ROOT / patch).is_file():
+                errors.append(f"manifests/engines.json: track '{track_id}' touch_editor.patch missing on disk: {patch}")
+            patch_dir = editor.get("patch_dir")
+            if isinstance(patch_dir, str):
+                variants = editor.get("variants")
+                if not isinstance(variants, dict) or not variants:
+                    errors.append(f"manifests/engines.json: track '{track_id}' touch_editor.patch_dir needs a 'variants' object")
+                else:
+                    for variant, files in variants.items():
+                        if not isinstance(files, list) or not files:
+                            errors.append(f"manifests/engines.json: track '{track_id}' touch_editor variant '{variant}' needs a file list")
+                            continue
+                        for name in files:
+                            if not (ROOT / patch_dir / name).is_file():
+                                errors.append(
+                                    f"manifests/engines.json: track '{track_id}' touch_editor variant '{variant}' file missing: {patch_dir}/{name}"
+                                )
         upins = track.get("upstream_nxnative_pin")
         if upins is not None:
             if not isinstance(upins, dict):
@@ -253,13 +273,27 @@ def check_python_and_patches(errors: list[str]) -> None:
         if HAN_RE.search(txt):
             errors.append(f"{py_file.relative_to(ROOT)}: contains literal Han characters (use ASCII/\\u escapes)")
 
-    patch_file = ROOT / "patches/nx2apple-touch-editor/touch-controls-editor.patch"
-    if not patch_file.is_file():
-        errors.append(f"Missing Touch Controls Layout Editor patch: {patch_file.relative_to(ROOT)}")
-    else:
+    expected_patch_files = [
+        ROOT / "patches/nx2apple-touch-editor/touch-controls-editor.patch",
+        # compat-touch-editor: the staged editor sources plus one patch per host file
+        ROOT / "patches/compat-touch-editor/DmPadEditor.h",
+        ROOT / "patches/compat-touch-editor/DmPadEditorRuntime.inc",
+        ROOT / "patches/compat-touch-editor/compat-shared.patch",
+        ROOT / "patches/compat-touch-editor/compat-modern.patch",
+        ROOT / "patches/compat-touch-editor/compat-classic.patch",
+        ROOT / "patches/compat-touch-editor/compat-legacy-inc.patch",
+    ]
+    for patch_file in expected_patch_files:
+        if not patch_file.is_file():
+            errors.append(f"Missing Touch Controls Layout Editor file: {patch_file.relative_to(ROOT)}")
+            continue
         ptxt = patch_file.read_text(encoding="utf-8")
         if HAN_RE.search(ptxt):
             errors.append(f"{patch_file.relative_to(ROOT)}: contains literal Han characters")
+        if patch_file.suffix == ".patch":
+            for line in ptxt.splitlines():
+                if line.startswith("diff --git ") and ("a/dev/null" in line or "b//dev/null" in line):
+                    errors.append(f"{patch_file.relative_to(ROOT)}: malformed new-file header {line!r}")
 
 
 def check_repo_hygiene(errors: list[str]) -> None:
