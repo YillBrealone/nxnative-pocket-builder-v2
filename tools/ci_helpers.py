@@ -199,6 +199,8 @@ def cmd_prebuild_summary(args: argparse.Namespace) -> None:
         lines.append("- Launcher: **skipped** (`DM_LAUNCHER=0`) - the game starts at once, settings in the in-game gear menu")
     elif args.skip_launcher == "false":
         lines.append("- Launcher: shown before the game (`skip_launcher` unchecked)")
+    if args.launcher_toggle == "true":
+        lines.append("- In-game launcher toggle: **added** (gear menu -> *Skip the start screen next time*)")
     lines.append(
         "- Privacy note: Bundled IPAs and separate RomFS artifacts contain your game data. "
         "Set repository variable `GOFILE_UPLOAD=false` to disable external GoFile mirrors.\n\n"
@@ -684,6 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--controls-editor", default="false")
     p_pre.add_argument("--lan-play", default="")
     p_pre.add_argument("--skip-launcher", default="")
+    p_pre.add_argument("--launcher-toggle", default="")
     p_pre.add_argument("--lan-peers", default="")
     p_pre.set_defaults(func=cmd_prebuild_summary)
 

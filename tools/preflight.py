@@ -279,6 +279,10 @@ def check_python_and_patches(errors: list[str]) -> None:
         ROOT / "patches/compat-touch-editor/compat-modern.patch",
         ROOT / "patches/compat-touch-editor/compat-classic.patch",
         ROOT / "patches/compat-touch-editor/compat-legacy-inc.patch",
+        # launcher-toggle: the in-game "Skip the start screen next time" row, one patch per tree
+        ROOT / "patches/launcher-toggle/DmLauncherPref.m",
+        ROOT / "patches/launcher-toggle/standard.patch",
+        ROOT / "patches/launcher-toggle/nx2apple.patch",
     ]
     for patch_file in expected_patch_files:
         if not patch_file.is_file():

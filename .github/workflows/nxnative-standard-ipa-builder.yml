@@ -64,6 +64,11 @@ on:
         required: false
         type: boolean
         default: false
+      launcher_toggle:
+        description: "Add 'Skip the start screen next time' to the in-game gear menu (patches the engine's GameMenu.swift)"
+        required: false
+        type: boolean
+        default: false
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -141,6 +146,13 @@ jobs:
           echo "ENGINE_REV=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "WORKFLOW_REV=${GITHUB_WORKFLOW_SHA:-unknown}" >> "$GITHUB_ENV"
           python "$PB_ROOT/tools/apply_pocket_upgrades.py" --engine-dir "$PWD"
+
+      - name: Add the in-game launcher toggle
+        if: inputs.launcher_toggle
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/apply_launcher_toggle.py --engine-dir engine-src
 
       - name: Prepare Python download cache key
         id: python_cache_key
@@ -236,7 +248,8 @@ jobs:
             --shader-cache "${{ inputs.shader_cache }}" \
             --lan-play "${{ inputs.lan_play }}" \
             --lan-peers "${{ inputs.lan_peers }}" \
-            --skip-launcher "${{ inputs.skip_launcher }}"
+            --skip-launcher "${{ inputs.skip_launcher }}" \
+            --launcher-toggle "${{ inputs.launcher_toggle }}"
 
       - name: Prepare bundled env defaults
         if: (inputs.lan_play || inputs.skip_launcher) && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
