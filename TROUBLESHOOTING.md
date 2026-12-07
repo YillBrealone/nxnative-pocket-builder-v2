@@ -41,7 +41,18 @@ When `romfs_mode` is set to `separate`:
 
 ---
 
-## 5. Upstream Tracking Candidate PR Failures
+## 5. LAN Play: the Other Player Never Shows Up
+
+- Check both devices run the **NX2Apple** or **Standard** build: the **Compat** track has no networking at all.
+- Turn **LAN play** on in both apps and allow the local network prompt (Settings -> Privacy -> Local Network).
+- Same Wi-Fi, and no client isolation / guest network on the router. Discovery is Wi-Fi only.
+- Still missing? Type the other device's IPv4 address under **Players on this network** (`DM_LAN_PEERS`), or pass `lan_peers` when dispatching. Each address must be on a subnet the device is directly connected to.
+- Over the internet: both devices in the same mesh VPN, with addresses in the same range.
+- If the build summary says *LAN play: requested but not baked in*, that engine pin has no `--env-file` switch and the setting has to be turned on inside the app.
+
+---
+
+## 6. Upstream Tracking Candidate PR Failures
 
 If a daily `upstream/<track>-<slot>` PR fails **Preflight (L0)**:
 - Inspect the `Validate candidate with L0 preflight` step log.

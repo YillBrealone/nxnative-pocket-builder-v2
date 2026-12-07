@@ -54,6 +54,16 @@ on:
         required: false
         type: boolean
         default: true
+      lan_play:
+        description: "LAN play: local wireless / same-network multiplayer, baked into this build (NX2Apple and Standard only)"
+        required: false
+        type: boolean
+        default: false
+      lan_peers:
+        description: "LAN play only: comma-separated IPv4 addresses of the other players (blank = find them on Wi-Fi)"
+        required: false
+        type: string
+        default: ""
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -244,7 +254,24 @@ jobs:
             --build-mode "${{ inputs.build_mode }}" \
             --romfs-mode "${{ inputs.romfs_mode }}" \
             --shader-cache "${{ inputs.shader_cache }}" \
-            --controls-editor "${{ inputs.controls_editor }}"
+            --controls-editor "${{ inputs.controls_editor }}" \
+            --lan-play "${{ inputs.lan_play }}" \
+            --lan-peers "${{ inputs.lan_peers }}"
+
+      - name: Prepare LAN play defaults
+        if: inputs.lan_play && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+        env:
+          LAN_PEERS_INPUT: ${{ inputs.lan_peers }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAN_ENV="$RUNNER_TEMP/nxnative_lan_env.txt"
+          python pb-v2/tools/ci_helpers.py lan-env --out "$LAN_ENV" --peers "$LAN_PEERS_INPUT"
+          if grep -q -- "--env-file" engine-src/scripts/build_ipa_from_nsp.py; then
+            echo "LAN_ENV_FILE=$LAN_ENV" >> "$GITHUB_ENV"
+          else
+            echo "::warning title=LAN play not baked in::this engine build has no --env-file switch, so LAN play has to be turned on inside the app"
+          fi
 
       - name: Run fast 2-minute compatibility survey (Survey Only mode)
         if: inputs.build_mode == 'Survey Only (Fast 2-min compatibility check)'
@@ -303,6 +330,7 @@ jobs:
           [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
+          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$LAN_ENV_FILE")
           export DM_COPY_ROMFS=NO
           NX_ROMFS_PHASE=stage python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
           python "$PB_ROOT/tools/ci_helpers.py" verify-romfs-handoff
@@ -350,6 +378,7 @@ jobs:
           [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
+          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$LAN_ENV_FILE")
 
           if [[ "$ROMFS_MODE_INPUT" == separate* ]]; then
             export DM_COPY_ROMFS=NO
@@ -362,9 +391,9 @@ jobs:
             python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
           fi
 
-          python "$PB_ROOT/tools/ci_helpers.py" inspect-ipa \
-            --ipa "$OUTPUT" \
-            --romfs-mode "$ROMFS_MODE_INPUT"
+          IPA_ARGS=(--ipa "$OUTPUT" --romfs-mode "$ROMFS_MODE_INPUT")
+          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && IPA_ARGS+=(--expect-lan)
+          python "$PB_ROOT/tools/ci_helpers.py" inspect-ipa "${IPA_ARGS[@]}"
 
           if [[ "$CACHE_INPUT" == "true" && -d "$BUILD_DIR/shader" ]]; then
             python "$PB_ROOT/tools/ci_helpers.py" stage-shader-cache \
