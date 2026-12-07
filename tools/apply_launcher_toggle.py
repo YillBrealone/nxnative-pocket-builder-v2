@@ -3,9 +3,10 @@
 
 What it adds:
 
-* `dm/ios/Sources/DmLauncherPref.m` (new) reads and rewrites the single `DM_LAUNCHER=` line in the
-  app's `Documents/env.txt`, the file `main.m` reads before the bundled `dm/env.txt` and before the
-  settings screen would open.
+* `dm/ios/Sources/DmEnvPref.h` / `.m` (new) read and rewrite one `KEY=VALUE` line of the app's
+  `Documents/env.txt`, the file `main.m` reads before the bundled `dm/env.txt`.
+* `dm/ios/Sources/DmLauncherPref.m` (new) is the thin `DM_LAUNCHER` wrapper over it, so the settings
+  screen can be switched off and on from the row.
 * `dm/ios/Sources/DmGameMenu.h` declares the two C functions for Swift.
 * `dm/ios/Sources/GameMenu.swift` puts the toggle in the in-game gear menu.
 
@@ -17,7 +18,7 @@ context differs from the plain `seedds/nxnative` tree:
 * ``nx2apple``  - `patches/launcher-toggle/nx2apple.patch`, the same files after the NX2Apple queue.
 
 ``--variant auto`` picks from the tree (the NX2Apple queue's Amiibo submenu is the tell). The new
-`.m` file is copied from `patches/launcher-toggle/DmLauncherPref.m` and is shared by both editions,
+`.m` files are copied from `patches/env-prefs` and `patches/launcher-toggle` and are shared by both editions,
 and `project.yml` lists `Sources` as a folder, so xcodegen compiles the new file without an edit.
 
 Every marker is checked on its own, so a tree that already carries the work is left alone instead of
@@ -38,6 +39,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PATCH_DIR = REPO_ROOT / "patches/launcher-toggle"
 DEFAULT_PATCH = PATCH_DIR / "standard.patch"
 SOURCE_FILE = PATCH_DIR / "DmLauncherPref.m"
+ENV_PREF_DIR = REPO_ROOT / "patches/env-prefs"
+
+# Shipped as files, copied into the tree: the shared env.txt line editor and this feature's wrapper.
+SOURCES_TO_COPY = {
+    "DmEnvPref.h": ENV_PREF_DIR / "DmEnvPref.h",
+    "DmEnvPref.m": ENV_PREF_DIR / "DmEnvPref.m",
+    "DmLauncherPref.m": SOURCE_FILE,
+}
 SOURCES = "dm/ios/Sources"
 
 EDITIONS: dict[str, Path] = {
@@ -46,6 +55,7 @@ EDITIONS: dict[str, Path] = {
 }
 
 REQUIRED_MARKERS = {
+    f"{SOURCES}/DmEnvPref.m": "dm_env_pref_set_bool",
     f"{SOURCES}/DmLauncherPref.m": "dm_launcher_skip_set",
     f"{SOURCES}/DmGameMenu.h": "dm_launcher_skip_state",
     f"{SOURCES}/GameMenu.swift": "Skip the start screen next time",
@@ -136,15 +146,19 @@ def _apply(engine_dir: Path, patch: Path) -> None:
 
 
 def ensure_source_file(engine_dir: Path, check_only: bool) -> bool:
-    """Copy the shared `.m` in; true when it is already there byte for byte."""
-    target = engine_dir / f"{SOURCES}/DmLauncherPref.m"
-    wanted = SOURCE_FILE.read_text(encoding="utf-8")
-    if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == wanted:
-        return True
-    if check_only:
-        return False
-    target.write_text(wanted, encoding="utf-8")
-    return False
+    """Copy the shared env.txt editor and the wrapper in; true when every file is already there byte for byte."""
+    complete = True
+    for name, source in SOURCES_TO_COPY.items():
+        if not source.is_file():
+            raise RuntimeError(f"Bundled source not found: {source}")
+        target = engine_dir / SOURCES / name
+        wanted = source.read_text(encoding="utf-8")
+        if target.is_file() and target.read_text(encoding="utf-8", errors="replace") == wanted:
+            continue
+        complete = False
+        if not check_only:
+            shutil.copyfile(source, target)
+    return complete
 
 
 def _insert_after(path: Path, anchor: str, lines: list[str]) -> None:
@@ -198,8 +212,9 @@ def apply_patch(
             + ", ".join(missing)
             + ". Sync the engine before adding the in-game launcher toggle."
         )
-    if not SOURCE_FILE.is_file():
-        raise RuntimeError(f"Shared launcher toggle source not found: {SOURCE_FILE}")
+    for source in SOURCES_TO_COPY.values():
+        if not source.is_file():
+            raise RuntimeError(f"Shared launcher toggle source not found: {source}")
     if is_applied(engine_dir):
         print("In-game launcher toggle is already applied (idempotent).")
         return
@@ -250,8 +265,11 @@ def apply_patch(
         print(f"Applied the {chosen[0]} edition of the in-game launcher toggle patch.")
     else:
         anchor_edit(engine_dir)
-        print("::warning title=Launcher toggle patch drifted::Neither edition of the launcher toggle patch applied, so the row was added by anchor edit. Re-cut patches/launcher-toggle/*.patch.")
-        print(f"Patch detail:\n{first_detail}")
+        # Expected when the tree carries further edits to these two files (the Touch Controls Layout Editor
+        # rewrites both), and when DmGamepad.m-level features ran first: the anchors are checked, so the row
+        # lands the same way. Not a warning, and nothing to re-cut.
+        print("GameMenu.swift/DmGameMenu.h carry other edits in this tree, so the row was added by anchor edit.")
+        print(f"(Patch detail: {first_detail.splitlines()[0] if first_detail else 'none'})")
 
     for rel, marker in REQUIRED_MARKERS.items():
         target = engine_dir / rel
