@@ -47,6 +47,7 @@ When `romfs_mode` is set to `separate`:
 - Tap the in-game gear (`...`): Console mode (Docked / Handheld), Rotation, Rumble, Frame-rate counter, Touch feedback and the custom viewport are all there and apply live.
 - Anything else (frame rate, render scale, TV resolution, language, upscaling, HDR, LAN play) is read when the game boots. Put the switch in `Documents/env.txt` in the app's folder (Files app), e.g. `DM_FPS_TARGET=30`, then fully close and reopen the app.
 - Want the launcher back? Put `DM_LAUNCHER=1` in `Documents/env.txt` - no rebuild needed.
+- If the build was dispatched with `launcher_toggle`, the gear menu has **Skip the start screen next time**: tap it to switch the start screen on or off, then restart the app. It also works the other way round - a build without `skip_launcher` can be made to go straight in from that row.
 
 ---
 

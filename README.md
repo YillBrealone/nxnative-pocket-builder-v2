@@ -50,6 +50,7 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
    - **game_url / update_url / dlc_url**: Paste Google Drive file/folder links or direct HTTPS URLs (or leave blank to use `Game_URL` / `Update_URL` / `DLC_URL` secrets).
    - **lan_play / lan_peers** (NX2Apple & Standard only): bake local-wireless multiplayer into the app, optionally with the other players' IPv4 addresses. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
    - **skip_launcher** (NX2Apple & Standard only): start straight into the game, with no settings screen first (see below).
+   - **launcher_toggle** (NX2Apple & Standard only): add **Skip the start screen next time** to the in-game gear menu, so the choice needs no computer at all.
 3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
@@ -86,6 +87,8 @@ Settings that are read once when the game boots (frame rate, render scale, TV re
 | Settings screen first | `DM_LAUNCHER=1` |
 
 Then fully close the app (swipe it away in the app switcher) and open it again - the choice is read at launch. The app's folder is visible in the Files app (**On My iPhone/iPad -> the app's name -> `env.txt`**, create it if it is not there), so switching costs a few taps and no rebuild. The baked `skip_launcher` value only decides what happens when that file says nothing.
+
+Dispatch with **`launcher_toggle`** and that file becomes unnecessary: the in-game gear menu gets a **Skip the start screen next time** row that writes the same line for you, and it is reachable whether or not the start screen appeared. The row shows `On` or `Off` and says when the change takes effect (the next launch).
 
 ---
 

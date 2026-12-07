@@ -1,0 +1,31 @@
+diff --git a/dm/ios/Sources/DmGameMenu.h b/dm/ios/Sources/DmGameMenu.h
+index 12e2aa0..f71f133 100644
+--- a/dm/ios/Sources/DmGameMenu.h
++++ b/dm/ios/Sources/DmGameMenu.h
+@@ -13,6 +13,8 @@ bool dm_pad_layout_offered(int layout);   // Tap only in handheld mode
+ void dm_pad_layout_set(int layout);   // releases every touch first, and is saved for the next start
+ void dm_gamepad_touch_feedback(bool on);   // DM_TOUCH_HAPTICS
+ bool dm_setting_live(const char *env, const char *value);   // front_ios.m: value NULL asks whether the running game takes env at once; otherwise applies it
++bool dm_launcher_skip_state(void);   // DmLauncherPref.m: whether the next start goes straight into the game (DM_LAUNCHER=0)
++void dm_launcher_skip_set(bool skip);   // DmLauncherPref.m: writes that choice to Documents/env.txt, where the next start reads it
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/dm/ios/Sources/GameMenu.swift b/dm/ios/Sources/GameMenu.swift
+index 38a2637..b63eb08 100644
+--- a/dm/ios/Sources/GameMenu.swift
++++ b/dm/ios/Sources/GameMenu.swift
+@@ -67,6 +67,13 @@ private func gameMenuItems() -> [UIMenuElement] {
+         upload.subtitle = PrewarmUpload.detail
+         items.append(UIMenu(options: .displayInline, children: [upload]))
+     }
++    // The start screen on or off for the next launch. It is the one launcher choice that cannot wait for the settings screen: a player
++    // who skipped it could not reach that screen to undo it (DmLauncherPref.m writes DM_LAUNCHER to Documents/env.txt).
++    let skipStartScreen = UIAction(title: "Skip the start screen next time", state: dm_launcher_skip_state() ? .on : .off) { _ in
++        dm_launcher_skip_set(!dm_launcher_skip_state())
++    }
++    skipStartScreen.subtitle = dm_launcher_skip_state() ? "On: the game starts at once (from the next launch)" : "Off: the settings screen shows first (from the next launch)"
++    items.append(UIMenu(options: .displayInline, children: [skipStartScreen]))
+     // First, above the layout and the settings: it is the one mid-game action a player reaches for often
+     let shot = UIAction(title: GameMenuText.screenshot.text, image: UIImage(systemName: "camera")) { _ in front_screenshot_take() }
+     items.insert(UIMenu(options: .displayInline, children: [shot]), at: 0)
