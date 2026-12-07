@@ -49,6 +49,7 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
      - `separate (IPA without bundled RomFS; size varies)` — Uploads `RomFS.img` early (artifact + optional GoFile mirror) and builds a small `.ipa` without embedded game assets. After sideloading the `.ipa`, rename `RomFS.img` to `romfs.img` inside the app's `Documents` folder.
    - **game_url / update_url / dlc_url**: Paste Google Drive file/folder links or direct HTTPS URLs (or leave blank to use `Game_URL` / `Update_URL` / `DLC_URL` secrets).
    - **lan_play / lan_peers** (NX2Apple & Standard only): bake local-wireless multiplayer into the app, optionally with the other players' IPv4 addresses. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+   - **skip_launcher** (NX2Apple & Standard only): start straight into the game, with no settings screen first (see below).
 3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
@@ -61,6 +62,19 @@ Available in **NX2Apple IPA Builder** (`controls_editor`, on by default) and **C
 2. Tap the **Menu (`...`)** button and choose **Edit Touch Layout**.
 3. Drag any control to reposition it, set **Size** from `40%` to `400%` (per control or for everything), fade controls down to `15%` opacity, toggle **Split ABXY**, or add up to **12** custom macro buttons (each with its own 16-button picker, `Hold` / `Toggle` / `Turbo` mode, label and size).
 4. Your layout is saved as soon as you leave the editor and is restored on the next launch. Tap a value to reset it to `100%`, or use **Reset** / **Cancel** / **Done** in the compact bar.
+
+---
+
+## Starting straight into the game
+
+Tick **`skip_launcher`** when dispatching and the app goes into the game at once: the build bakes `DM_LAUNCHER=0` into its bundled `dm/env.txt`, which the host reads before anything else. Saved settings still apply, and nothing is lost — the settings simply live in two other places:
+
+| Where | What it holds |
+| --- | --- |
+| **In-game gear menu** (`...` button) | Everything the engine can change while a game runs: **Console mode (Docked / Handheld)**, Rotation, Rumble, Frame-rate counter, Touch feedback, and the custom viewport (size, position) |
+| **`Documents/env.txt`** | Any other switch, e.g. `DM_FPS_TARGET=30`, `DM_RENDER_SCALE=0.8`, `DM_NETWORK=off` - see [the full table](https://github.com/seedds/nxnative/blob/main/docs/settings.md#settings-in-a-file) |
+
+Settings that are read once when the game boots (frame rate, render scale, TV resolution, language, upscaling, HDR, LAN play) are the launcher's, so with the launcher skipped they come from the saved choices or from `env.txt`. To get the launcher back, untick `skip_launcher` and rebuild, or put `DM_LAUNCHER=1` in `Documents/env.txt`.
 
 ---
 

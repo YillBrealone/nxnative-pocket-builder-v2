@@ -59,6 +59,11 @@ on:
         required: false
         type: string
         default: ""
+      skip_launcher:
+        description: "Start straight into the game (no settings screen); settings stay in the in-game gear menu and env.txt"
+        required: false
+        type: boolean
+        default: false
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -230,21 +235,27 @@ jobs:
             --romfs-mode "${{ inputs.romfs_mode }}" \
             --shader-cache "${{ inputs.shader_cache }}" \
             --lan-play "${{ inputs.lan_play }}" \
-            --lan-peers "${{ inputs.lan_peers }}"
+            --lan-peers "${{ inputs.lan_peers }}" \
+            --skip-launcher "${{ inputs.skip_launcher }}"
 
-      - name: Prepare LAN play defaults
-        if: inputs.lan_play && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+      - name: Prepare bundled env defaults
+        if: (inputs.lan_play || inputs.skip_launcher) && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
         env:
+          LAN_PLAY_INPUT: ${{ inputs.lan_play }}
           LAN_PEERS_INPUT: ${{ inputs.lan_peers }}
+          SKIP_LAUNCHER_INPUT: ${{ inputs.skip_launcher }}
         shell: bash
         run: |
           set -euo pipefail
-          LAN_ENV="$RUNNER_TEMP/nxnative_lan_env.txt"
-          python pb-v2/tools/ci_helpers.py lan-env --out "$LAN_ENV" --peers "$LAN_PEERS_INPUT"
+          PB_ENV="$RUNNER_TEMP/nxnative_build_env.txt"
+          python pb-v2/tools/ci_helpers.py env-defaults --out "$PB_ENV" \
+            --lan-play "$LAN_PLAY_INPUT" \
+            --lan-peers "$LAN_PEERS_INPUT" \
+            --skip-launcher "$SKIP_LAUNCHER_INPUT"
           if grep -q -- "--env-file" engine-src/scripts/build_ipa_from_nsp.py; then
-            echo "LAN_ENV_FILE=$LAN_ENV" >> "$GITHUB_ENV"
+            echo "PB_ENV_FILE=$PB_ENV" >> "$GITHUB_ENV"
           else
-            echo "::warning title=LAN play not baked in::this engine build has no --env-file switch, so LAN play has to be turned on inside the app"
+            echo "::warning title=Env defaults not baked in::this engine build has no --env-file switch, so these defaults have to be set inside the app"
           fi
 
       - name: Run fast 2-minute compatibility survey (Survey Only mode)
@@ -304,7 +315,7 @@ jobs:
           [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
-          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$LAN_ENV_FILE")
+          [[ -n "${PB_ENV_FILE:-}" && -f "${PB_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$PB_ENV_FILE")
           export DM_COPY_ROMFS=NO
           NX_ROMFS_PHASE=stage python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
           python "$PB_ROOT/tools/ci_helpers.py" verify-romfs-handoff
@@ -333,6 +344,8 @@ jobs:
           LANG_INPUT: ${{ inputs.language }}
           SHOW_FPS_INPUT: ${{ inputs.show_fps }}
           CACHE_INPUT: ${{ inputs.shader_cache }}
+          LAN_PLAY_INPUT: ${{ inputs.lan_play }}
+          SKIP_LAUNCHER_INPUT: ${{ inputs.skip_launcher }}
         shell: bash
         run: |
           set -euo pipefail
@@ -352,7 +365,7 @@ jobs:
           [[ -s "$RUNNER_TEMP/nxnative/prod.keys" ]] && BUILD_ARGS+=(-k "$RUNNER_TEMP/nxnative/prod.keys")
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
-          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$LAN_ENV_FILE")
+          [[ -n "${PB_ENV_FILE:-}" && -f "${PB_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$PB_ENV_FILE")
 
           if [[ "$ROMFS_MODE_INPUT" == separate* ]]; then
             export DM_COPY_ROMFS=NO
@@ -366,7 +379,10 @@ jobs:
           fi
 
           IPA_ARGS=(--ipa "$OUTPUT" --romfs-mode "$ROMFS_MODE_INPUT")
-          [[ -n "${LAN_ENV_FILE:-}" && -f "${LAN_ENV_FILE}" ]] && IPA_ARGS+=(--expect-lan)
+          if [[ -n "${PB_ENV_FILE:-}" && -f "${PB_ENV_FILE}" ]]; then
+            [[ "$LAN_PLAY_INPUT" == "true" ]] && IPA_ARGS+=(--expect-lan)
+            [[ "$SKIP_LAUNCHER_INPUT" == "true" ]] && IPA_ARGS+=(--expect-env "DM_LAUNCHER=0")
+          fi
           python "$PB_ROOT/tools/ci_helpers.py" inspect-ipa "${IPA_ARGS[@]}"
 
           if [[ "$CACHE_INPUT" == "true" && -d "$BUILD_DIR/shader" ]]; then
