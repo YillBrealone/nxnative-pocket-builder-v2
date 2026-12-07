@@ -60,7 +60,10 @@ takes the addresses.
 ### In the app (no rebuild)
 
 Open the launcher's settings, turn **LAN play** on, then create or join a room in the game's own
-LAN or local-wireless menu. The setting is remembered per game and can be changed at any time.
+LAN or local-wireless menu. The setting is remembered per game, but it is read when the game
+starts: to change it, quit the app, flip the row and press Play again. A build dispatched with
+`skip_launcher` has no launcher at all, so there LAN play has to come from `lan_play` or from
+`Documents/env.txt`.
 
 Equivalent `env.txt` lines, for a player who prefers a file in the app's `Documents` folder:
 

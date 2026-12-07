@@ -41,7 +41,16 @@ When `romfs_mode` is set to `separate`:
 
 ---
 
-## 5. LAN Play: the Other Player Never Shows Up
+## 5. Built with `skip_launcher` and I Cannot Reach the Settings
+
+- The app goes straight into the game on purpose: the build carries `DM_LAUNCHER=0`. Nothing is lost.
+- Tap the in-game gear (`...`): Console mode (Docked / Handheld), Rotation, Rumble, Frame-rate counter, Touch feedback and the custom viewport are all there and apply live.
+- Anything else (frame rate, render scale, TV resolution, language, upscaling, HDR, LAN play) is read when the game boots. Put the switch in `Documents/env.txt` in the app's folder (Files app), e.g. `DM_FPS_TARGET=30`, then fully close and reopen the app.
+- Want the launcher back? Put `DM_LAUNCHER=1` in `Documents/env.txt` - no rebuild needed.
+
+---
+
+## 6. LAN Play: the Other Player Never Shows Up
 
 - Check both devices run the **NX2Apple** or **Standard** build: the **Compat** track has no networking at all.
 - Turn **LAN play** on in both apps and allow the local network prompt (Settings -> Privacy -> Local Network).
@@ -52,7 +61,7 @@ When `romfs_mode` is set to `separate`:
 
 ---
 
-## 6. Upstream Tracking Candidate PR Failures
+## 7. Upstream Tracking Candidate PR Failures
 
 If a daily `upstream/<track>-<slot>` PR fails **Preflight (L0)**:
 - Inspect the `Validate candidate with L0 preflight` step log.
