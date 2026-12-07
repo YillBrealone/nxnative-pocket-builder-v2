@@ -283,6 +283,10 @@ def check_python_and_patches(errors: list[str]) -> None:
         ROOT / "patches/launcher-toggle/DmLauncherPref.m",
         ROOT / "patches/launcher-toggle/standard.patch",
         ROOT / "patches/launcher-toggle/nx2apple.patch",
+        # env-prefs: the Documents/env.txt line editor both in-game rows share; pad-swap: the controller one
+        ROOT / "patches/env-prefs/DmEnvPref.h",
+        ROOT / "patches/env-prefs/DmEnvPref.m",
+        ROOT / "patches/pad-swap/DmPadSwap.m",
     ]
     for patch_file in expected_patch_files:
         if not patch_file.is_file():

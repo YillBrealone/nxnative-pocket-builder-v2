@@ -74,6 +74,11 @@ on:
         required: false
         type: boolean
         default: false
+      pad_swap:
+        description: "Add 'Swap A/B and X/Y' to the in-game gear menu, for pads whose face buttons are named the Xbox way"
+        required: false
+        type: boolean
+        default: false
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -172,6 +177,13 @@ jobs:
         run: |
           set -euo pipefail
           python pb-v2/tools/apply_launcher_toggle.py --engine-dir engine-src
+
+      - name: Add the in-game controller swap
+        if: inputs.pad_swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/apply_pad_swap.py --engine-dir engine-src
 
       - name: Prepare Python download cache key
         id: python_cache_key
@@ -275,7 +287,8 @@ jobs:
             --lan-play "${{ inputs.lan_play }}" \
             --lan-peers "${{ inputs.lan_peers }}" \
             --skip-launcher "${{ inputs.skip_launcher }}" \
-            --launcher-toggle "${{ inputs.launcher_toggle }}"
+            --launcher-toggle "${{ inputs.launcher_toggle }}" \
+            --pad-swap "${{ inputs.pad_swap }}"
 
       - name: Prepare bundled env defaults
         if: (inputs.lan_play || inputs.skip_launcher) && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'

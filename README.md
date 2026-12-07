@@ -51,6 +51,7 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
    - **lan_play / lan_peers** (NX2Apple & Standard only): bake local-wireless multiplayer into the app, optionally with the other players' IPv4 addresses. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
    - **skip_launcher** (NX2Apple & Standard only): start straight into the game, with no settings screen first (see below).
    - **launcher_toggle** (NX2Apple & Standard only): add **Skip the start screen next time** to the in-game gear menu, so the choice needs no computer at all.
+   - **pad_swap** (NX2Apple & Standard only): add **Swap A/B and X/Y** to the in-game gear menu, for pads whose face buttons are named the Xbox way (see below).
 3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
@@ -89,6 +90,19 @@ Settings that are read once when the game boots (frame rate, render scale, TV re
 Then fully close the app (swipe it away in the app switcher) and open it again - the choice is read at launch. The app's folder is visible in the Files app (**On My iPhone/iPad -> the app's name -> `env.txt`**, create it if it is not there), so switching costs a few taps and no rebuild. The baked `skip_launcher` value only decides what happens when that file says nothing.
 
 Dispatch with **`launcher_toggle`** and that file becomes unnecessary: the in-game gear menu gets a **Skip the start screen next time** row that writes the same line for you, and it is reachable whether or not the start screen appeared. The row shows `On` or `Off` and says when the change takes effect (the next launch).
+
+### A/B and X/Y on a physical controller
+
+The Switch's face buttons are right **A**, bottom **B**, top **X**, left **Y**, and a physical pad is read by those positions: on an Xbox pad the bottom button sends **B**, the right one **A**. That is the Switch layout under your thumb, but a player reading the letters on the pad expects the other way round.
+
+Dispatch with **`pad_swap`** and the gear menu gets **Swap A/B and X/Y**:
+
+| Row | What the pad sends |
+| --- | --- |
+| `Off` (default) | Switch positions - the bottom button is **B**, the right one **A** |
+| `On` | The letters on the pad - **A** sends **A**, **B** sends **B** |
+
+It applies to the very next button press, no restart, and it is written to `Documents/env.txt` as `DM_PAD_SWAP_ABXY=1` so the next launch starts the same way (put `DM_PAD_SWAP_ABXY=0` there to switch it back without the app). Switch Pro Controllers and Joy-Cons are read by their printed labels already and are never swapped. The NX2Apple build also honours the Mac host's full `DM_PAD_MAP` (e.g. `A=B,B=A,X=Y,Y=X`) if you want to move other buttons too.
 
 ---
 
