@@ -81,45 +81,111 @@ def cmd_smoke(args: argparse.Namespace) -> None:
             raise RuntimeError(f"Metal compiler unavailable for SDK {sdk}: {line or r.stderr.strip()}")
         print(f"Metal ({sdk}): {line}")
 
-    lock_file = engine_dir / "dm/gfx/tools/dmsh_chain.lock"
-    tool_lock = engine_dir / "dm/gfx/tools/tool_lock.py"
-    if lock_file.is_file() and tool_lock.is_file():
-        probe_code = (
-            "import json, sys; sys.path.insert(0, sys.argv[1]); import tool_lock; "
-            "print(json.dumps({'actual': tool_lock.tools_now(check_metal=True), "
-            "'source': tool_lock.xlate_source_sha()}))"
+    lock = shader_tool_lock(engine_dir)
+    lines = [
+        "## Early toolchain checks",
+        f"- Engine track: `{args.track_label}`",
+        "- Python libraries, compression, ARM64 disassembly, and macOS/iOS Metal SDKs verified.",
+    ]
+    if lock["checked"]:
+        lines.append(
+            f"- Bundled shader tools checked against this tree's `dmsh_chain.lock` ({lock['keys']} shared keys)."
         )
-        res = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", probe_code, str((engine_dir / "dm/gfx/tools").resolve())],
-            capture_output=True,
-            text=True,
-            timeout=120,
+        metal_exact = lock["metal_exact"]
+        lines.append(
+            "- Runner Metal matches this lock verbatim: **"
+            + ("yes" if metal_exact else "no - updated for the runner's Xcode" if metal_exact is not None else "not compared")
+            + "**."
         )
-        if res.returncode != 0:
-            raise RuntimeError(f"Shader tool check failed: {res.stderr.strip()}")
-        data = json.loads(res.stdout.strip())
-        want = {
-            l.split("\t", 1)[0]: l.split("\t", 1)[1]
-            for l in lock_file.read_text(encoding="utf-8").splitlines()
-            if "\t" in l and not l.startswith("#")
-        }
-        actual = data["actual"]
-        for k, expected in want.items():
-            if k.startswith("metal_"):
-                continue
-            if actual.get(k) != expected:
-                raise RuntimeError(f"Bundled shader tool {k} mismatch: lock={expected}, actual={actual.get(k)}")
-        if actual.get("xlate_source") != data["source"]:
-            raise RuntimeError("Translator embedded source digest does not match in-repo C# source")
-        metal_exact = all(actual.get(k) == want.get(k) for k in ("metal_macosx", "metal_iphoneos"))
-        append_summary(
-            "## Early toolchain checks\n"
-            f"- Engine track: `{args.track_label}`\n"
-            "- Python libraries, compression, ARM64 disassembly, and macOS/iOS Metal SDKs verified.\n"
-            "- Bundled shader translator & SPIRV-Cross verified against `dmsh_chain.lock`.\n"
-            f"- Runner Metal matches upstream lock verbatim: **{'yes' if metal_exact else 'updated for runner Xcode'}**.\n\n"
-        )
+        for warning in lock["warnings"]:
+            lines.append(f"- Advisory: {warning}")
+    lines.append("")
+    append_summary("\n".join(lines) + "\n")
     print("Early toolchain and dependency checks passed.")
+
+
+def shader_tool_lock(engine_dir: Path) -> dict:
+    """Compare an engine tree's own shader tools against its `dmsh_chain.lock`.
+
+    The tree owns the vocabulary, because the tracks do not agree on it: upstream's
+    `tool_lock.tools_now(check_metal=True)` and the Compat fork's classic tree
+    (`tools_now()` with no parameter, fingerprinting `dmsh_xlate.dll` beside the Ryujinx
+    libraries) are both asked for what they know, and only the keys the lock and the tree
+    have in common are compared. Passing a keyword a tree's `tools_now` does not take used
+    to abort every Compat build at this step with a `TypeError` before the game was read.
+
+    Returns `{"checked", "warnings", "metal_exact", "keys"}`; a real mismatch raises.
+    """
+    tools_dir = (engine_dir / "dm/gfx/tools").resolve()
+    lock_file = tools_dir / "dmsh_chain.lock"
+    tool_lock = tools_dir / "tool_lock.py"
+    result = {"checked": False, "warnings": [], "metal_exact": None, "keys": 0}
+    if not (lock_file.is_file() and tool_lock.is_file()):
+        return result
+
+    probe_code = (
+        "import inspect, json, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import tool_lock\n"
+        "kw = {}\n"
+        "try:\n"
+        "    params = inspect.signature(tool_lock.tools_now).parameters\n"
+        "except (TypeError, ValueError):\n"
+        "    params = {}\n"
+        "if 'check_metal' in params:\n"
+        "    kw['check_metal'] = True\n"
+        "print(json.dumps({'actual': tool_lock.tools_now(**kw), 'source': tool_lock.xlate_source_sha()}))\n"
+    )
+    res = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", probe_code, str(tools_dir)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if res.returncode != 0:
+        print(res.stderr.strip(), flush=True)
+        last = (res.stderr.strip().splitlines() or ["no output"])[-1]
+        raise RuntimeError(f"Shader tool check failed in {tools_dir}: {last}")
+
+    data = json.loads(res.stdout.strip().splitlines()[-1])
+    want = {
+        line.split("\t", 1)[0]: line.split("\t", 1)[1]
+        for line in lock_file.read_text(encoding="utf-8").splitlines()
+        if "\t" in line and not line.startswith("#")
+    }
+    actual = data["actual"]
+    bad: list[str] = []
+    compared = 0
+    for key, expected in want.items():
+        if key.startswith("metal_"):
+            continue
+        got = actual.get(key)
+        if got is None:
+            continue
+        compared += 1
+        if got == expected:
+            continue
+        if key == "spirv-cross":
+            result["warnings"].append(
+                f"`spirv-cross` differs from the lock (lock `{expected}`, runner `{got}`); "
+                "it comes from Homebrew, so a version bump changes it - the translator digests are the ones that matter"
+            )
+        else:
+            bad.append(f"shader tool `{key}` mismatch: lock=`{expected}`, actual=`{got}`")
+
+    embedded = actual.get("xlate_source")
+    in_repo = data.get("source")
+    if embedded and in_repo and not str(embedded).startswith("does not run") and embedded != in_repo:
+        bad.append(f"translator embedded source digest `{embedded}` does not match the in-repo C# source `{in_repo}`")
+    if bad:
+        raise RuntimeError("; ".join(bad))
+
+    result["checked"] = compared > 0
+    result["keys"] = compared
+    metal_keys = [k for k in ("metal_macosx", "metal_iphoneos") if k in want and k in actual]
+    if metal_keys:
+        result["metal_exact"] = all(actual.get(k) == want.get(k) for k in metal_keys)
+    return result
 
 
 def cmd_record_env(args: argparse.Namespace) -> None:

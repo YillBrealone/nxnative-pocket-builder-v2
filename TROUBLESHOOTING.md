@@ -60,6 +60,14 @@ When `romfs_mode` is set to `separate`:
 - **Both routes at once:** a `DM_ROMFS_OVERLAY` line in `Documents/env.txt` replaces the baked-in list, so the baked `dm/mods` folders stop being read. List them in the same line if you need both, colon-separated, first one wins.
 - **A mod that changes the game's title screen or menus only** can look like it did nothing - check something visible first, such as a texture or a music track.
 
+## 5c. The Run Stops at "Verify toolchain and shader tools" (Compat)
+
+- **Symptom:** the Compat run goes red on **Verify toolchain and shader tools**, a couple of minutes in, before the game is downloaded. The failed job's annotation reads `Shader tool check failed: Traceback (most recent call last):`, and nothing about the game appears anywhere in the run.
+- **Cause (fixed):** the Compat track builds against the fork's exported *Classic* engine commit, and that tree's `dm/gfx/tools/tool_lock.py` defines `tools_now()` with no parameters, while the newer trees take `tools_now(check_metal=True)`. The check passed `check_metal=True` regardless, so the probe died with `TypeError: tools_now() got an unexpected keyword argument 'check_metal'` before it compared a single digest. `tools/ci_helpers.py` now asks the tree which signature it has (`shader_tool_lock`) and compares only the keys the tree and `dmsh_chain.lock` share, so the same check runs on all three tracks.
+- **What to do:** re-dispatch on a workflow revision that includes this fix - no input needs changing.
+- **If it still fails:** the new message names the tool and both digests, for example `shader tool 'dmsh_xlate.dll' mismatch: lock=…, actual=…`. That is a real mismatch between the pinned engine tree and its lock, not a runner problem - report it with that line.
+- **`spirv-cross` differences are advisory now.** It is installed from Homebrew, so any Homebrew bump changes its digest; a mismatch is printed in the summary as an advisory instead of failing the run. The translator and its source digest stay fatal.
+
 ## 6. LAN Play: the Other Player Never Shows Up
 
 - Check both devices run the **NX2Apple** or **Standard** build: the **Compat** track has no networking at all.
