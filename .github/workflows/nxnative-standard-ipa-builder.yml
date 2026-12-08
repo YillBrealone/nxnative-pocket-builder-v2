@@ -438,6 +438,24 @@ jobs:
               tail -n 20 "$BUILD_LOG" | tr -d '\r' | while IFS= read -r line; do
                 if [[ -n "${line//[[:space:]]/}" ]]; then echo "::error::${line}"; fi
               done
+              # The step's own output ends in progress lines; the reason is usually in a log it never shows.
+              # xcodebuild writes build/ios/pkg/build.log, whose compile errors are one line each, and the
+              # disk figures say whether the build simply ran out of room.
+              XLOG="${BUILD_DIR:-}/build/ios/pkg/build.log"
+              if [[ -n "${BUILD_DIR:-}" && -f "$XLOG" ]]; then
+                echo "::error::errors from ${XLOG}:"
+                { grep -a "error:" "$XLOG" || true; } | tail -n 20 | tr -d '\r' | while IFS= read -r line; do
+                  echo "::error::${line}"
+                done
+                echo "::error::last lines of ${XLOG}:"
+                { tail -n 15 "$XLOG" || true; } | tr -d '\r' | while IFS= read -r line; do
+                  if [[ -n "${line//[[:space:]]/}" ]]; then echo "::error::${line}"; fi
+                done
+              fi
+              echo "::error::disk at failure: $(df -h "$RUNNER_TEMP" 2>/dev/null | tail -n 1)"
+              if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR" ]]; then
+                echo "::error::build folder: $(du -sh "$BUILD_DIR" 2>/dev/null | awk '{print $1; exit}')"
+              fi
               exit "${status}"
             fi
           }
