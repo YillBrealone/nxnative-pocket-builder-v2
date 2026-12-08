@@ -228,12 +228,86 @@ def add_package(source: Path, game_dir: Path, label: str) -> None:
     raise RuntimeError(f"Package filename conflict for {source.name}; rename incoming package and retry.")
 
 
-def extract_archive(archive_path: Path, work_dir: Path, game_dir: Path, label: str) -> None:
-    extract_dir = work_dir / f"extracted-{label}-{archive_path.stem}"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    print(f"{label}: archive detected ({archive_path.name}); extracting with unar...")
-    subprocess.run(["unar", "-o", str(extract_dir), str(archive_path)], check=True)
-    archive_path.unlink(missing_ok=True)
+SPLIT_PART_RE = re.compile(r"(?i)(\.z\d{2}|\.r\d{2}|\.part\d+\.(rar|zip|7z)|\.\d{3}|\.part\d+)$")
+DUMP_DIR_NAMES = {"base", "exefs", "romfs", "dlc", "updates", "control", "secure", "registered"}
+
+
+def human_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GB"
+
+
+def archive_manifest(extract_dir: Path) -> dict:
+    """What an extracted download actually held, so a failure can say so instead of 'nothing found'."""
+    files: list[tuple[str, int]] = []
+    nested: list[Path] = []
+    split: list[str] = []
+    dump: set[str] = set()
+    for path in sorted(extract_dir.rglob("*")):
+        if path.is_dir():
+            if path.name.lower() in DUMP_DIR_NAMES:
+                dump.add(path.name)
+            continue
+        if path.name.startswith("._") or "__MACOSX" in path.parts:
+            continue
+        try:
+            size = path.stat().st_size
+            with path.open("rb") as handle:
+                signature = handle.read(8)
+        except OSError:
+            continue
+        files.append((str(path.relative_to(extract_dir)), size))
+        is_split_part = bool(SPLIT_PART_RE.search(path.name))
+        if any(signature.startswith(m) for m in ARCHIVE_SIGNATURES) and not is_split_part:
+            nested.append(path)
+        if is_split_part:
+            split.append(path.name)
+    files.sort(key=lambda item: -item[1])
+    return {"files": files, "nested": nested, "split": split, "dump": sorted(dump)}
+
+
+def describe_empty_archive(manifest: dict, label: str, unar_error: str = "") -> str:
+    parts = [f"No .nsp/.xci/.nsz/.xcz/.nup package inside the {label} archive."]
+    if unar_error:
+        parts.append(f"`unar` reported: `{unar_error}`.")
+    files = manifest["files"]
+    if files:
+        biggest = ", ".join(f"`{name}` ({human_size(size)})" for name, size in files[:8])
+        parts.append(f"It held {len(files)} file(s); largest: {biggest}.")
+    else:
+        parts.append(
+            "It held no files at all - the download was an error page, a quota message or an empty folder, "
+            "not the package."
+        )
+    if manifest["split"]:
+        parts.append(
+            "It looks like a multi-part archive ("
+            + ", ".join(f"`{name}`" for name in manifest["split"][:4])
+            + "); put every part in `game_url`, comma-separated, so they are extracted together."
+        )
+    if any(name.lower().endswith((".html", ".htm")) for name, _ in files):
+        parts.append(
+            "One of them is an HTML page, so the link returned a web page (expired, quota, or sign-in required) "
+            "instead of the file."
+        )
+    if manifest["dump"]:
+        parts.append(
+            "It looks like an extracted dump ("
+            + ", ".join(f"`{name}/`" for name in manifest["dump"])
+            + "); this workflow takes .nsp/.xci/.nsz/.xcz/.nup packages, not dump folders - use the package the dump came from."
+        )
+    if manifest["nested"]:
+        parts.append(
+            "Nested archives it also tried: " + ", ".join(f"`{p.name}`" for p in manifest["nested"][:4]) + "."
+        )
+    return " ".join(parts)
+
+
+def collect_packages(extract_dir: Path, game_dir: Path, label: str) -> bool:
     found = False
     for p in sorted(extract_dir.rglob("*")):
         if not p.is_file() or p.name.startswith("._") or "__MACOSX" in p.parts:
@@ -248,9 +322,51 @@ def extract_archive(archive_path: Path, work_dir: Path, game_dir: Path, label: s
                 p.rename(renamed)
                 add_package(renamed, game_dir, label)
                 found = True
+    return found
+
+
+def unar_extract(archive_path: Path, dest: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["unar", "-o", str(dest), str(archive_path)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=7200,
+    )
+
+
+def extract_archive(archive_path: Path, work_dir: Path, game_dir: Path, label: str) -> None:
+    extract_dir = work_dir / f"extracted-{label}-{archive_path.stem}"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    print(f"{label}: archive detected ({archive_path.name}); extracting with unar...")
+    result = unar_extract(archive_path, extract_dir)
+    unar_error = ""
+    if result.returncode != 0:
+        unar_error = ((result.stderr or result.stdout or "").strip().splitlines() or ["no output"])[-1]
+        print(f"{label}: unar exited {result.returncode}: {unar_error}", flush=True)
+    else:
+        archive_path.unlink(missing_ok=True)
+
+    # A package is often one archive deeper (site zips that contain the rar, and so on).
+    found = collect_packages(extract_dir, game_dir, label)
+    manifest = archive_manifest(extract_dir)
+    if not found and manifest["nested"]:
+        for nested in sorted(manifest["nested"], key=lambda p: -p.stat().st_size)[:4]:
+            print(f"{label}: no package yet; extracting the nested archive {nested.name}", flush=True)
+            inner = unar_extract(nested, nested.parent)
+            if inner.returncode != 0:
+                unar_error = ((inner.stderr or inner.stdout or "").strip().splitlines() or [unar_error])[-1]
+                print(f"{label}: nested unar exited {inner.returncode}: {unar_error}", flush=True)
+                continue
+            nested.unlink(missing_ok=True)
+            if collect_packages(extract_dir, game_dir, label):
+                found = True
+                break
+        manifest = archive_manifest(extract_dir)
+
     shutil.rmtree(extract_dir, ignore_errors=True)
     if not found:
-        raise RuntimeError(f"No NSP/XCI/NSZ/XCZ/NUP packages found in {label} archive.")
+        raise RuntimeError(describe_empty_archive(manifest, label, unar_error))
 
 
 def ingest_download(work_dir: Path, game_dir: Path, label: str) -> None:
