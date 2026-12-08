@@ -2,6 +2,9 @@
 
 ## 1. Download & Package Preparation Failures
 
+- **`Direct download failed` (and a `curl: (22) … 403` / `404` in the brackets)**
+  - The link is dead for the runner. Links of the form `…/dl.php?f=…&ts=…&sg=…`, `?expires=`, `?token=` are **signed and time-limited**: they are minted when you copy them and are often single-use or tied to your browser session, while the job starts minutes later from a different IP. Copying a fresh one is not enough - the runner waits for a machine before it downloads.
+  - Fix: open the link in a browser once, upload the file you get to Google Drive (Anyone with the link → Viewer), GoFile, or Pixeldrain, and use **that** URL. Stable links are also the only ones worth putting in the `Game_URL` secret.
 - **`Google Drive download failed` / `file directory is empty`**
   - Verify the Google Drive file or folder is shared as **"Anyone with the link -> Viewer"**.
   - If Google Drive throttles large public links (`Too many users have viewed or downloaded this file`), upload the file to a direct HTTPS host (such as Pixeldrain or GoFile direct link) or make a copy in your own Google Drive and share the copy.

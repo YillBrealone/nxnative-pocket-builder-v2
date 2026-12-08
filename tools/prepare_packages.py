@@ -41,6 +41,22 @@ def mask_value(val: str) -> None:
     print(f"::add-mask::{escaped}", flush=True)
 
 
+def subprocess_error_line(res: subprocess.CompletedProcess, secret: str = "") -> str:
+    """One line from a failed download command, with the URL taken back out."""
+    text = f"{res.stderr or ''}\n{res.stdout or ''}".strip()
+    cleaned: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if secret:
+            line = line.replace(secret, "<url>")
+        if line in ("", "<url>"):
+            continue
+        cleaned.append(line)
+    if not cleaned:
+        return f"exit code {res.returncode}"
+    return f"exit code {res.returncode}: {cleaned[-1]}"
+
+
 def parse_download_tokens(raw: str) -> list[tuple[str, str, str]]:
     """Return list of (kind, target, raw_token) where kind in {'file', 'folder', 'direct'}."""
     tokens = [t.strip() for t in re.split(r"[\s,;]+", raw.strip()) if t.strip()]
@@ -94,7 +110,10 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
                 text=True,
             )
             if res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(f"Google Drive folder download failed for {label}. Check sharing permissions.")
+                raise RuntimeError(
+                    f"Google Drive folder download failed for {label} ({subprocess_error_line(res, target_id)}). "
+                    "Check sharing permissions."
+                )
         elif output.name == "prod.keys":
             if kind == "direct":
                 res = subprocess.run(
@@ -120,7 +139,12 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
                 text=True,
             )
             if res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(f"Direct download failed for {label}. Check the URL and access permissions.")
+                raise RuntimeError(
+                    f"Direct download failed for {label} ({subprocess_error_line(res, target_id)}). "
+                    "Check the URL and access permissions: a signed or time-limited link "
+                    "(a `ts=` / `expires=` / `token=` query, a one-time link, or a link tied to a browser session) "
+                    "expires long before the job runs - host the file somewhere durable instead."
+                )
         else:
             output.mkdir(parents=True, exist_ok=True)
             res = subprocess.run(
@@ -130,7 +154,10 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
                 text=True,
             )
             if res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(f"Google Drive download failed for {label}. Check link sharing permissions.")
+                raise RuntimeError(
+                    f"Google Drive download failed for {label} ({subprocess_error_line(res, target_id)}). "
+                    "Check link sharing permissions and the drive quota."
+                )
         report_downloaded(output, label)
     print(f"Finished downloading {label}.", flush=True)
 
