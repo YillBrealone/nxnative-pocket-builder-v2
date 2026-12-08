@@ -131,7 +131,23 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
             )
             if res.returncode != 0 or not any(output.iterdir()):
                 raise RuntimeError(f"Google Drive download failed for {label}. Check link sharing permissions.")
+        report_downloaded(output, label)
     print(f"Finished downloading {label}.", flush=True)
+
+
+def report_downloaded(output: Path, label: str) -> None:
+    """Say what actually arrived - the file names are what tell a split archive from a package."""
+    if output.is_dir():
+        arrived = sorted((p for p in output.rglob("*") if p.is_file()), key=lambda p: -p.stat().st_size)
+        if not arrived:
+            print(f"{label}: the download produced no files", flush=True)
+            return
+        for path in arrived[:8]:
+            print(f"{label}: downloaded {path.relative_to(output)} ({human_size(path.stat().st_size)})", flush=True)
+        if len(arrived) > 8:
+            print(f"{label}: ... and {len(arrived) - 8} more file(s)", flush=True)
+    elif output.is_file():
+        print(f"{label}: downloaded {output.name} ({human_size(output.stat().st_size)})", flush=True)
 
 
 def mask_keys_file(keys_path: Path) -> None:

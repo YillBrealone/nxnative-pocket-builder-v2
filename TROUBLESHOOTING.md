@@ -9,7 +9,7 @@
   - Confirm `Keys_URL` is configured under **Settings -> Secrets and variables -> Actions** (exact capitalization: `Keys_URL`) and points to a valid text `prod.keys` file containing `header_key` and current `key_area_key_application_*` entries.
 - **`No .nsp/.xci/.nsz/.xcz/.nup package inside the game archive`** (the step now says what the archive actually held)
   - **One archive deeper**: the step extracts nested archives too, so a `zip` that contains a `rar` that contains the `.nsp` works. If it still fails, the message lists what it found.
-  - **Multi-part download**: a name like `LuckyTower.part1.rar`, `.z01` or `.r00` means the download was **part 1 of several**. Put every part in `game_url`, comma-separated (`https://.../part1.rar,https://.../part2.rar`), so they are extracted together.
+  - **Multi-part download**: the step now prints every downloaded file with its size, so a name like `LuckyTower.part1.rar`, `.z01` or `.r00` shows up in the log and means the download was **part 1 of several**. Put every part in `game_url`, comma-separated (`https://.../part1.rar,https://.../part2.rar`), so they are extracted together.
   - **An HTML page instead of the file**: the message names the `.html` file when the link returned a web page (quota, expiry, or sign-in). Use a link that downloads the file directly.
   - **An extracted dump instead of a package**: the message names the `base/`, `romfs/` or `exefs/` folders it saw. This workflow takes `.nsp`/`.xci`/`.nsz`/`.xcz`/`.nup` packages, not dump folders.
 - **`Could not uniquely identify the base game's 16-hex Title ID`**
