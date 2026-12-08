@@ -43,6 +43,7 @@ ALLOWED_SECRETS = {
     "Update_URL",
     "DLC_URL",
     "Keys_URL",
+    "UPSTREAM_TRACK_TOKEN",
 }
 
 EXPECTED_TRACKS = {
