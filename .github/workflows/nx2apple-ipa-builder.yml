@@ -129,6 +129,9 @@ jobs:
             "$HOME/Library/Developer/Xcode/DerivedData" \
             "$HOME/Library/Developer/CoreSimulator/Caches" \
             /Library/Developer/CoreSimulator/Caches 2>/dev/null || true
+          # The iOS simulator runtime is several GB and a device build (xcodebuild -sdk iphoneos) never
+          # loads it: the iOS SDK lives in the Xcode app, not in a simulator runtime.
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes 2>/dev/null || true
           df -h /
 
       - name: Checkout Pocket Builder v2 tools and patches
