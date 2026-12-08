@@ -140,19 +140,43 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="upstream/${TRACK}-${SLOT}"
+          LOG="$(mktemp)"
+          # Every command's output goes to a log this step owns, because the run log itself is not always
+          # readable where these runs are diagnosed: on failure the command and the tail of its output are
+          # re-emitted as annotations, on the run page, where the reason for a red step belongs.
+          emit_tail() {
+            local line
+            while IFS= read -r line; do
+              [[ -n "${line// /}" ]] && echo "::error::${line}"
+            done < <(tail -25 "$LOG")
+          }
+          run_step() {
+            local label="$1"; shift
+            set +e
+            "$@" >> "$LOG" 2>&1
+            local rc=$?
+            set -e
+            if (( rc != 0 )); then
+              echo "::error::${label} failed (exit ${rc}): $*"
+              emit_tail
+              return "$rc"
+            fi
+          }
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git checkout -B "$BRANCH"
-          git add manifests/engines.json .github/workflows/
+          run_step "creating the candidate branch" git checkout -B "$BRANCH"
+          run_step "staging the pin" git add manifests/engines.json .github/workflows/
           if git diff --cached --quiet; then
             echo "No staged changes after preflight; skipping PR."
             exit 0
           fi
 
           TITLE="chore(upstream): bump ${TRACK}/${SLOT} to ${SHORT_NEW}"
-          git commit -m "$TITLE"
-          git push --force-with-lease origin "$BRANCH"
+          run_step "committing the pin" git commit -m "$TITLE"
+          run_step "refreshing the remote refs" git fetch --prune origin
+          run_step "pushing ${BRANCH}" git push --force-with-lease origin "$BRANCH"
 
           BODY_FILE="$(mktemp)"
           cat <<EOF > "$BODY_FILE"
@@ -173,9 +197,16 @@ jobs:
 
           EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
           if [[ -n "$EXISTING_PR" ]]; then
-            gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+            run_step "updating candidate PR #${EXISTING_PR}" gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
             echo "Updated existing candidate PR #${EXISTING_PR}."
-          else
-            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+          elif ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE" >> "$LOG" 2>&1; then
+            if grep -qi "not permitted to create or approve pull requests" "$LOG"; then
+              echo "::error title=GitHub Actions may not open pull requests::the pin is pushed to ${BRANCH}, but the repository does not allow GitHub Actions to create pull requests, so no PR was opened. Enable Settings > Actions > General > Workflow permissions > 'Allow GitHub Actions to create and approve pull requests', or open the PR by hand."
+              echo "::notice title=Open the candidate PR by hand::https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+            else
+              echo "::error::gh pr create failed for ${BRANCH}"
+              emit_tail
+            fi
+            exit 1
           fi
           rm -f "$BODY_FILE"
