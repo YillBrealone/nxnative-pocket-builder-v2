@@ -52,6 +52,7 @@ Optional repository variable (**Settings -> Secrets and variables -> Actions -> 
    - **skip_launcher** (NX2Apple & Standard only): start straight into the game, with no settings screen first (see below).
    - **launcher_toggle** (NX2Apple & Standard only): add **Skip the start screen next time** to the in-game gear menu, so the choice needs no computer at all.
    - **pad_swap** (NX2Apple & Standard only): add **Swap A/B and X/Y** to the in-game gear menu, for pads whose face buttons are named the Xbox way (see below).
+   - **mods_url** (NX2Apple & Standard only, optional): HTTPS link to a mod `.zip`. Its RomFS folders are baked into the IPA and switched on at launch - see [Mods](#mods).
 3. When the run finishes, open the run summary to download your `.ipa` (via the ~5-hour GoFile link or 1-day GitHub Actions artifact) and sign/install it with Feather, SideStore, AltStore, or Sideloadly.
 
 ---
@@ -105,6 +106,45 @@ Dispatch with **`pad_swap`** and the gear menu gets **Swap A/B and X/Y**:
 It applies to the very next button press, no restart, and it is written to `Documents/env.txt` as `DM_PAD_SWAP_ABXY=1` so the next launch starts the same way (put `DM_PAD_SWAP_ABXY=0` there to switch it back without the app). Switch Pro Controllers and Joy-Cons are read by their printed labels already and are never swapped. The NX2Apple build also honours the Mac host's full `DM_PAD_MAP` (e.g. `A=B,B=A,X=Y,Y=X`) if you want to move other buttons too.
 
 ---
+
+## Mods
+
+Two kinds of mod exist for Switch games, and only one of them can work on iOS:
+
+| Kind | What it is | On iOS |
+| --- | --- | --- |
+| **RomFS mod** | files that replace or add content under the game's `romfs` - textures, models, music, text, data files, patch files | **Works.** The engine reads these folders before the game's own RomFS (`DM_ROMFS_OVERLAY`) |
+| **Code mod** | an Atmosphère `exefs/subsdk<N>` plugin, or an IPS patch of the game's code - most "60 fps", "no dynamic resolution" and cheat-style mods | **Not possible on iOS.** The host refuses them (`mod code plugins are not supported on iOS (signed code pages)`); they load on the Mac host only |
+
+Cheats are a separate feature from mods, and are not what this builder's mod support covers.
+
+### Baked in at build time (`mods_url`)
+
+Put a link to the mod's `.zip` in **`mods_url`** and dispatch. The workflow downloads it, finds every folder that has a `romfs` beside it, and appends it to the app inside the IPA as `dm/mods/<mod name>/romfs/...`; the engine then reads those folders at launch (a path you set yourself in `Documents/env.txt` still wins). Comma-separate several links to install several mods - they are read in the order the folders are named, so rename them (`01 - …`, `02 - …`) when order matters.
+
+The zip layout that works out of the box is either:
+
+```
+MyMod/romfs/...            one mod per zip (the folder name becomes the mod's name)
+romfs/...                  a zip whose top level is the romfs itself (the zip's file name is used)
+```
+
+Anything else in the zip is ignored - including `exefs/`, which cannot work on iOS. The build summary says what went in, and if nothing usable was found the step fails loudly while the mod-less IPA is still published.
+
+### Or drop a mod into the app yourself (no rebuild)
+
+The same thing by hand, on the already-installed app:
+
+1. In the Files app, open **On My iPhone/iPad -> the app's name** and create `mods/<Mod name>/romfs/...`, copying the mod's `romfs` contents into it.
+2. Add this line to `Documents/env.txt` (create the file if needed):
+
+```
+DM_ROMFS_OVERLAY=mods/<Mod name>/romfs
+```
+
+3. Fully close the app and open it again. Several mods: colon-separate the folders, first one wins. DLC-side mods use `DM_AOC_OVERLAY_<n>` instead.
+
+Paths there are relative to the app's `Documents` folder, because that is where the app starts. A `DM_ROMFS_OVERLAY` you set yourself overrides the baked-in one, so keep the `dm/mods` folders in mind if you mix both routes.
 
 ## Multiplayer
 

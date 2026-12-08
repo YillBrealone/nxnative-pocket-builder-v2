@@ -52,6 +52,14 @@ When `romfs_mode` is set to `separate`:
 
 ---
 
+## 5b. Mods Do Not Show Up
+
+- **Only RomFS mods work on iOS.** A `romfs` folder of files (textures, models, music, text) is fine; an `exefs/subsdk<N>` code plugin, or an IPS patch of the game's code, is refused by the host - `mod code plugins are not supported on iOS (signed code pages)`. Most "60 fps" and "no dynamic resolution" mods are of that second kind.
+- **Baked in with `mods_url`:** check the build summary - it lists each mod folder that was installed under `dm/mods`, and any code plugin it had to leave out. If the zip had no folder with a `romfs` beside it, the step says so and the IPA goes out without mods.
+- **Dropped in by hand:** the folder must be `Documents/mods/<Mod>/romfs/...` and `Documents/env.txt` must say `DM_ROMFS_OVERLAY=mods/<Mod>/romfs`. Close the app fully (swipe it away) and reopen - the overlay is read at launch.
+- **Both routes at once:** a `DM_ROMFS_OVERLAY` line in `Documents/env.txt` replaces the baked-in list, so the baked `dm/mods` folders stop being read. List them in the same line if you need both, colon-separated, first one wins.
+- **A mod that changes the game's title screen or menus only** can look like it did nothing - check something visible first, such as a texture or a music track.
+
 ## 6. LAN Play: the Other Player Never Shows Up
 
 - Check both devices run the **NX2Apple** or **Standard** build: the **Compat** track has no networking at all.

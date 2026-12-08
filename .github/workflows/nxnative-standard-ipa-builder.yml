@@ -74,6 +74,11 @@ on:
         required: false
         type: boolean
         default: false
+      mods_url:
+        description: "Optional: HTTPS link to a mod .zip (RomFS mods only) - its romfs folders are baked into the IPA and switched on at launch. Comma-separate several."
+        required: false
+        type: string
+        default: ""
       profile_id:
         description: "Optional nxnative profile ID override (leave blank for automatic detection)"
         required: false
@@ -165,6 +170,13 @@ jobs:
         run: |
           set -euo pipefail
           python pb-v2/tools/apply_pad_swap.py --engine-dir engine-src
+
+      - name: Add baked mods support
+        if: inputs.mods_url != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/apply_baked_mods.py --engine-dir engine-src
 
       - name: Prepare Python download cache key
         id: python_cache_key
@@ -262,7 +274,8 @@ jobs:
             --lan-peers "${{ inputs.lan_peers }}" \
             --skip-launcher "${{ inputs.skip_launcher }}" \
             --launcher-toggle "${{ inputs.launcher_toggle }}" \
-            --pad-swap "${{ inputs.pad_swap }}"
+            --pad-swap "${{ inputs.pad_swap }}" \
+            --mods-url "${{ inputs.mods_url }}"
 
       - name: Prepare bundled env defaults
         if: (inputs.lan_play || inputs.skip_launcher) && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
@@ -416,6 +429,19 @@ jobs:
               --shader-dir "$BUILD_DIR/shader" \
               --cache-dir "$SHADER_CACHE"
           fi
+
+      - name: Add the mods to the IPA
+        if: inputs.mods_url != '' && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
+        continue-on-error: true
+        env:
+          MODS_URL: ${{ inputs.mods_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python pb-v2/tools/apply_baked_mods.py \
+            --ipa "$RUNNER_TEMP/$IPA_FILENAME" \
+            --url "$MODS_URL" \
+            --work-dir "$RUNNER_TEMP/nxnative-mods"
 
       - name: Publish temporary GoFile IPA download
         if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)' && vars.GOFILE_UPLOAD != 'false'
