@@ -76,7 +76,10 @@ def html_page_note(path: Path) -> str:
     text = head.lstrip().lower()
     if text.startswith(b"<!doctype html") or text.startswith(b"<html") or b"<html" in text[:64]:
         first = head.lstrip().splitlines()[0][:80].decode("utf-8", "replace").strip()
-        return f" - it is a web page starting with `{first}`"
+        note = f" - it is a web page starting with `{first}`"
+        if b"account/login" in head.lower() or b"login.php" in head.lower():
+            note += " (an archive.org login page: that item is access-restricted - its files are not public)"
+        return note
     return ""
 
 
