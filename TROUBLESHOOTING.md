@@ -2,6 +2,9 @@
 
 ## 1. Download & Package Preparation Failures
 
+- **archive.org: use the file link, not the item page**
+  - `https://archive.org/details/<item>` is a web page and is rejected up front with that explanation. The file's own link is `https://archive.org/download/<item>/<file name>` - copy it from the item's **Download Options** list (right-click the file → Copy Link), which also percent-encodes spaces.
+  - archive.org is a good durable host for `game_url` / the `Game_URL` secret: no quota page, no expiring token. An item that is restricted, still deriving, or removed answers with a 403 or an HTML page, and the step now says which one it got.
 - **`Direct download failed` (and a `curl: (22) … 403` / `404` in the brackets)**
   - The link is dead for the runner. Links of the form `…/dl.php?f=…&ts=…&sg=…`, `?expires=`, `?token=` are **signed and time-limited**: they are minted when you copy them and are often single-use or tied to your browser session, while the job starts minutes later from a different IP. Copying a fresh one is not enough - the runner waits for a machine before it downloads.
   - Fix: open the link in a browser once, upload the file you get to Google Drive (Anyone with the link → Viewer), GoFile, or Pixeldrain, and use **that** URL. Stable links are also the only ones worth putting in the `Game_URL` secret.
