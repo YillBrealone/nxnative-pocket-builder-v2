@@ -406,15 +406,43 @@ jobs:
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
           [[ -n "${PB_ENV_FILE:-}" && -f "${PB_ENV_FILE}" ]] && BUILD_ARGS+=(--env-file "$PB_ENV_FILE")
 
+          GAME_KB=$(du -sk "$GAME_DIR" 2>/dev/null | awk '{print $1}')
+          GAME_BYTES=$(( ${GAME_KB:-0} * 1024 ))
+          AVAIL_BYTES=$(( $(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}') * 1024 ))
+          WANT_BYTES=$(( GAME_BYTES * 2 + 4 * 1024 * 1024 * 1024 ))
+          echo "Disk: game ${GAME_BYTES} B, free ${AVAIL_BYTES} B, want about ${WANT_BYTES} B"
+          if (( AVAIL_BYTES < WANT_BYTES )); then
+            echo "::warning::Tight disk: ${AVAIL_BYTES} B free, about ${WANT_BYTES} B wanted (the game, an extracted RomFS and the IPA). If the build fails on space, re-run with romfs_mode: separate."
+          fi
+          if (( AVAIL_BYTES < GAME_BYTES + 2 * 1024 * 1024 * 1024 )); then
+            echo "::error::Not enough disk to build: ${AVAIL_BYTES} B free, the game alone is ${GAME_BYTES} B. Re-run with romfs_mode: separate, or use a smaller package."
+            df -h "$RUNNER_TEMP" || true
+            exit 1
+          fi
+
+          BUILD_LOG="$RUNNER_TEMP/build-ipa.log"
+          run_build() {
+            set +e
+            "$@" 2>&1 | tee "$BUILD_LOG"
+            local status=${PIPESTATUS[0]}
+            set -e
+            if (( status != 0 )); then
+              echo "::error::the build exited ${status}; last lines of its log:"
+              tail -n 20 "$BUILD_LOG" | tr -d '\r' | while IFS= read -r line; do
+                if [[ -n "${line//[[:space:]]/}" ]]; then echo "::error::${line}"; fi
+              done
+              exit "${status}"
+            fi
+          }
           if [[ "$ROMFS_MODE_INPUT" == separate* ]]; then
             export DM_COPY_ROMFS=NO
             BUILD_ARGS+=(--romfs separate --keep-extracted)
-            NX_ROMFS_PHASE=resume python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
+            NX_ROMFS_PHASE=resume run_build python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
           else
             export DM_FULL_ROMFS=1
             export DM_COPY_ROMFS=YES
             BUILD_ARGS+=(--romfs bundle --no-keep-extracted)
-            python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
+            run_build python scripts/build_ipa_from_nsp.py "${BUILD_ARGS[@]}"
           fi
 
           IPA_ARGS=(--ipa "$OUTPUT" --romfs-mode "$ROMFS_MODE_INPUT")
