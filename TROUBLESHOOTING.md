@@ -100,3 +100,13 @@ If the **Compat** track reports that a compat host patch no longer applies (`com
   python3 tools/apply_touch_editor.py --engine-dir /path/to/compat-repo --variant auto --check
   ```
   apply it to a scratch copy of the tree, refresh the matching patch under `patches/compat-touch-editor/`, then re-run `python3 tools/preflight.py`. `--variant auto` prints which variant it picked (`compat` or `compat-classic`), so check the log before editing patches.
+
+---
+
+## 8. The Job Never Starts (`not acquired by Runner of type hosted`)
+
+- **Symptom:** the run goes red in about 15 minutes with **no steps at all** in the job, and the annotation reads `The job was not acquired by Runner of type hosted even after multiple attempts`. Every earlier step list is empty because the job never reached a machine.
+- **What it means:** GitHub could not hand out a hosted runner that matches the workflow's label - here `runs-on: xcode-27` - within its acquisition window. It is infrastructure, not the build: nothing in this workflow ran, so no input, engine pin or game file is involved.
+- **What to do:** press **Re-run jobs** on the run page. A fresh request usually lands on a runner in seconds; when it does, the job starts with the "Select Xcode 27.2 toolchain" step.
+- **If it keeps happening:** check [githubstatus.com](https://www.githubstatus.com) for Actions or macOS availability, and try again later - the Xcode image pool is the narrowest of GitHub's hosted images. Changing `runs-on` is not a free swap: the build's shader tool lock was made with that image's Metal compiler (see 5c), so a different image can change what the build produces.
+- **A real step failure looks different:** the job starts, steps run, one step goes red and its annotation names the cause (for example 5c or section 1). If the step list is empty, it was acquisition.
