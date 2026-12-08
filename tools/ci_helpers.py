@@ -156,11 +156,20 @@ def shader_tool_lock(engine_dir: Path) -> dict:
     actual = data["actual"]
     bad: list[str] = []
     compared = 0
+    embedded = actual.get("xlate_source")
+    translator_ran = bool(embedded) and not str(embedded).startswith("does not run")
+    if embedded and not translator_ran:
+        result["warnings"].append(
+            f"the translator {embedded}; its source digest is not compared with the lock "
+            "(upstream's own check_tools skips that key when the translator does not run)"
+        )
     for key, expected in want.items():
         if key.startswith("metal_"):
             continue
         got = actual.get(key)
         if got is None:
+            continue
+        if key == "xlate_source" and not translator_ran:
             continue
         compared += 1
         if got == expected:
@@ -173,9 +182,8 @@ def shader_tool_lock(engine_dir: Path) -> dict:
         else:
             bad.append(f"shader tool `{key}` mismatch: lock=`{expected}`, actual=`{got}`")
 
-    embedded = actual.get("xlate_source")
     in_repo = data.get("source")
-    if embedded and in_repo and not str(embedded).startswith("does not run") and embedded != in_repo:
+    if translator_ran and in_repo and embedded != in_repo:
         bad.append(f"translator embedded source digest `{embedded}` does not match the in-repo C# source `{in_repo}`")
     if bad:
         raise RuntimeError("; ".join(bad))
