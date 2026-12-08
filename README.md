@@ -28,6 +28,7 @@ Go to **Settings -> Secrets and variables -> Actions -> New repository secret**:
 | `Game_URL` | Optional default | Default base game link (`.nsp`, `.xci`, `.nsz`, `.xcz`, `.nup`, or `.rar`/`.zip`/`.7z` archive) when `game_url` is left blank in the dispatch popup. |
 | `Update_URL` | Optional | Default update package link when `update_url` is left blank. |
 | `DLC_URL` | Optional | Default DLC link (supports comma/newline-separated links or a Google Drive folder link). |
+| `UPSTREAM_TRACK_TOKEN` | Optional | Only for **Track Upstream Engines**. A classic personal access token with the `repo` and `workflow` scopes (or a fine-grained one with *Contents*, *Pull requests* and *Workflows* read+write). The tracking job's candidate pin edits the engine `ref:` in `.github/workflows/`, which GitHub refuses to accept from the built-in `GITHUB_TOKEN`; with this secret the candidate branch is pushed and its PR opened with the token instead. See TROUBLESHOOTING §7. |
 
 Optional repository variable (**Settings -> Secrets and variables -> Actions -> Variables**):
 - Set `GOFILE_UPLOAD` = `false` to skip the temporary (~5 hour) GoFile download mirror and publish only the 1-day GitHub Actions artifact.

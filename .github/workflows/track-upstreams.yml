@@ -72,6 +72,11 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
+          # A candidate pin also edits the build workflows (.github/workflows/*.yml hold the engine ref), and
+          # GitHub refuses to let the built-in GITHUB_TOKEN push a commit that touches them, whatever
+          # `permissions:` says: "refusing to allow a GitHub App to create or update workflow ... without
+          # `workflows` permission". A token that has it (see UPSTREAM_TRACK_TOKEN below) is used when set.
+          token: ${{ secrets.UPSTREAM_TRACK_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
         if: steps.filter.outputs.selected == 'true'
@@ -128,7 +133,8 @@ jobs:
       - name: Open or update candidate pull request (manual review required)
         if: steps.track.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_TRACK_TOKEN || secrets.GITHUB_TOKEN }}
+          TRACK_TOKEN_SET: ${{ secrets.UPSTREAM_TRACK_TOKEN != '' }}
           TRACK: ${{ matrix.track }}
           SLOT: ${{ matrix.slot }}
           REPO_UP: ${{ steps.track.outputs.repo }}
@@ -171,6 +177,15 @@ jobs:
           if git diff --cached --quiet; then
             echo "No staged changes after preflight; skipping PR."
             exit 0
+          fi
+
+          # The pin lives in two places: manifests/engines.json and the workflow's own engine `ref:`. A commit
+          # that edits a workflow file cannot be pushed with GITHUB_TOKEN at all, so say that here, where the
+          # remedy is obvious, instead of letting the push fail with GitHub's "without `workflows` permission".
+          if ! git diff --cached --quiet -- .github/workflows/ && [[ "${TRACK_TOKEN_SET:-false}" != "true" ]]; then
+            echo "::error title=Candidate pin edits a build workflow, and GITHUB_TOKEN may not push that::the bump also updates the engine \`ref:\` in .github/workflows/, which GitHub only accepts from a token with the \`workflows\` permission - GITHUB_TOKEN can never have it. Create a classic personal access token with the \`repo\` and \`workflow\` scopes, or a fine-grained one with Contents, Pull requests and Workflows read+write, and save it as the repository secret \`UPSTREAM_TRACK_TOKEN\`. This job then pushes the candidate branch and opens the PR with it, which also bypasses Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'."
+            echo "::notice title=What the bump would contain::$(git diff --cached --name-only | tr '\n' ' ')"
+            exit 1
           fi
 
           TITLE="chore(upstream): bump ${TRACK}/${SLOT} to ${SHORT_NEW}"

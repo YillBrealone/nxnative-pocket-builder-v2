@@ -109,6 +109,11 @@ If the **Compat** track reports that a compat host patch no longer applies (`com
   ```
   apply it to a scratch copy of the tree, refresh the matching patch under `patches/compat-touch-editor/`, then re-run `python3 tools/preflight.py`. `--variant auto` prints which variant it picked (`compat` or `compat-classic`), so check the log before editing patches.
 
+If the **`Open or update candidate pull request`** step fails instead, the annotation says which part failed, and there are two distinct causes:
+
+- **`refusing to allow a GitHub App to create or update workflow ... without workflows permission`** — a candidate pin also rewrites the engine `ref:` inside `.github/workflows/*.yml`, and GitHub never lets the built-in `GITHUB_TOKEN` push that, no matter what `permissions:` grants. Create a classic personal access token with the `repo` and `workflow` scopes (or a fine-grained token with *Contents*, *Pull requests* and *Workflows* set to read+write) and save it as the repository secret **`UPSTREAM_TRACK_TOKEN`**. The tracking job then checks out, pushes and opens the PR with it; without the secret it now stops before the push and says so, instead of failing with GitHub's rejection.
+- **`GitHub Actions is not permitted to create or approve pull requests`** — the pin is pushed but the PR is not opened. Either enable *Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests*, or use `UPSTREAM_TRACK_TOKEN` as above (a token that belongs to a person is not subject to that switch). The step prints a `compare/main...<branch>?expand=1` link either way.
+
 ---
 
 ## 8. The Job Never Starts (`not acquired by Runner of type hosted`)
