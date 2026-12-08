@@ -565,6 +565,115 @@ def probe_nca_title_id(pkg_path: Path, header_key_hex: str | None) -> int | None
     return None
 
 
+def read_keyset(keys_path: Path) -> dict[str, str]:
+    """The key set as {name: hex value}, from the `name = hex` file the community distributes as prod.keys."""
+    keys: dict[str, str] = {}
+    if not keys_path.is_file():
+        return keys
+    for line in keys_path.read_text(errors="replace").splitlines():
+        line = line.split("#", 1)[0]
+        if "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name, value = name.strip().lower(), value.strip()
+        if re.fullmatch(r"[0-9A-Fa-f]{16}|[0-9A-Fa-f]{32}|[0-9A-Fa-f]{64}", value):
+            keys[name] = value
+    return keys
+
+
+def nca_headers_decrypt(pkg_path: Path, header_key_hex: str) -> tuple[int, int]:
+    """(NCA entries the package holds, how many of their headers decrypt to an NCA3/NCA2 magic with the key).
+    A header that does not decrypt means the key is not the one the package was encrypted with, or that the
+    file is not what its name says: the engine's reader (LibHac) then stops with ResultFsOutOfRange."""
+    total = decrypted = 0
+    try:
+        from nsz.nut import aes128
+
+        xts_key = bytes.fromhex(header_key_hex)
+        with pkg_path.open("rb") as f:
+            header = f.read(16)
+            if len(header) != 16 or header[:4] != b"PFS0":
+                return (0, 0)
+            count, string_size = struct.unpack_from("<II", header, 4)
+            if count > 100_000 or string_size > 100_000_000:
+                return (0, 0)
+            entries = f.read(count * 0x18)
+            strings = f.read(string_size)
+            if len(entries) != count * 0x18:
+                return (0, 0)
+            data_base = 16 + count * 0x18 + string_size
+            for i in range(count):
+                data_offset, data_size, name_offset = struct.unpack_from("<QQI", entries, i * 0x18)
+                end = strings.find(b"\0", name_offset)
+                name = strings[name_offset:end].decode(errors="replace") if end >= 0 else ""
+                if not name.lower().endswith(".nca") or data_size < 0x400:
+                    continue
+                total += 1
+                f.seek(data_base + data_offset + 0x200)
+                header_sector = f.read(0x200)
+                if len(header_sector) != 0x200:
+                    continue
+                if aes128.AESXTS(xts_key, sector=1).decrypt(header_sector)[:4] in (b"NCA3", b"NCA2"):
+                    decrypted += 1
+    except Exception as exc:  # an unreadable package is reported as such, not raised from here
+        print(f"Warning: NCA header check skipped for {pkg_path.name}: {exc}")
+        return (0, 0)
+    return (total, decrypted)
+
+
+def verify_packages_readable(game_dir: Path, keys_path: Path) -> None:
+    """Report whether the packages on disk can be read with the keys the build will get.
+
+    The engine's reader stops with LibHac's ResultFsOutOfRange (2002-3005) in NcaHeader.DecryptHeader when an
+    NCA header does not decrypt - the keys do not match the package, or the file is not the NSP its name says -
+    and it does so inside a .NET tool whose stack trace names neither the package nor the reason. Checking the
+    headers here, where the package names and the key set are known, turns that into a sentence."""
+    keys = read_keyset(keys_path)
+    header_key = keys.get("header_key", "")
+    generations = sorted(
+        m.group(1) for name in keys if (m := re.fullmatch(r"master_key_([0-9A-Fa-f]{2})", name))
+    )
+    print(
+        f"Keyset: {len(keys)} entries in {keys_path.name}"
+        + (f", master keys 00-{generations[-1]}" if generations else ", no master keys")
+        + (", header_key present" if header_key else ", NO header_key")
+    )
+    if not header_key:
+        print(
+            "::warning title=prod.keys has no header_key::Without header_key no package's NCA header can be "
+            "decrypted, so the engine cannot read the game. Check the Keys_URL secret."
+        )
+        return
+
+    unreadable: list[Path] = []
+    checked = 0
+    for pkg in sorted(game_dir.iterdir()):
+        if not pkg.is_file() or pkg.suffix.lower() not in (".nsp", ".xci"):
+            continue
+        total, decrypted = nca_headers_decrypt(pkg, header_key)
+        if not total:
+            continue
+        checked += 1
+        if decrypted == total:
+            print(f"Package NCA headers: {pkg.name}: {decrypted}/{total} decrypt")
+        else:
+            unreadable.append(pkg)
+            print(f"Package NCA headers: {pkg.name}: only {decrypted}/{total} decrypt")
+            print(
+                f"::warning title=Package not readable with these keys::{pkg.name}: only {decrypted} of {total} NCA "
+                "headers decrypt with header_key from prod.keys. The engine will stop with LibHac "
+                "ResultFsOutOfRange (2002-3005) if it has to read this package: the keys are not the ones it was "
+                "encrypted with, or the file is not the package its name says (re-download it)."
+            )
+    if checked and len(unreadable) == checked:
+        raise RuntimeError(
+            "not one package's NCA headers decrypt with header_key from prod.keys ("
+            + ", ".join(p.name for p in unreadable)
+            + "): the key set and the packages do not belong together. Check the Keys_URL secret against a "
+            "package that is known to read, and re-download the packages."
+        )
+
+
 def tag_ticketless_packages(game_dir: Path, keys_path: Path) -> None:
     header_key_hex: str | None = None
     if keys_path.is_file():
@@ -720,6 +829,7 @@ def cmd_download_and_prepare(args: argparse.Namespace) -> None:
         ingest_download(work_dir, game_dir, label)
 
     decompress_nsz_packages(work_dir, game_dir, keys_path)
+    verify_packages_readable(game_dir, keys_path)
     tag_ticketless_packages(game_dir, keys_path)
 
     packages = sorted(p for p in game_dir.iterdir() if p.is_file() and p.suffix.lower() in PACKAGE_EXTENSIONS)
