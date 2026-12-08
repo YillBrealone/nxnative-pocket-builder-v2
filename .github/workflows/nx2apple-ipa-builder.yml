@@ -125,7 +125,10 @@ jobs:
             "$HOME/.rustup" \
             "$HOME/.cargo" \
             "$HOME/.gradle" \
-            "$HOME/.m2" 2>/dev/null || true
+            "$HOME/.m2" \
+            "$HOME/Library/Developer/Xcode/DerivedData" \
+            "$HOME/Library/Developer/CoreSimulator/Caches" \
+            /Library/Developer/CoreSimulator/Caches 2>/dev/null || true
           df -h /
 
       - name: Checkout Pocket Builder v2 tools and patches
@@ -436,12 +439,16 @@ jobs:
           GAME_BYTES=$(( ${GAME_KB:-0} * 1024 ))
           AVAIL_BYTES=$(( $(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}') * 1024 ))
           WANT_BYTES=$(( GAME_BYTES * 2 + 4 * 1024 * 1024 * 1024 ))
+          # build_ipa_from_nsp.py itself refuses to start when free space is under the
+          # package sizes (it writes an extracted RomFS of about that size) plus 6 GiB
+          # of shader cache and slack; mirror that here so the reason is obvious.
+          NEED_BYTES=$(( GAME_BYTES + 6 * 1024 * 1024 * 1024 ))
           echo "Disk: game ${GAME_BYTES} B, free ${AVAIL_BYTES} B, want about ${WANT_BYTES} B"
           if (( AVAIL_BYTES < WANT_BYTES )); then
             echo "::warning::Tight disk: ${AVAIL_BYTES} B free, about ${WANT_BYTES} B wanted (the game, an extracted RomFS and the IPA). If the build fails on space, re-run with romfs_mode: separate."
           fi
-          if (( AVAIL_BYTES < GAME_BYTES + 2 * 1024 * 1024 * 1024 )); then
-            echo "::error::Not enough disk to build: ${AVAIL_BYTES} B free, the game alone is ${GAME_BYTES} B. Re-run with romfs_mode: separate, or use a smaller package."
+          if (( AVAIL_BYTES < NEED_BYTES )); then
+            echo "::error::Not enough disk to build: ${AVAIL_BYTES} B free, ${NEED_BYTES} B needed (the game's size again for the extracted RomFS, plus 6 GiB of shader cache and slack). build_ipa_from_nsp.py stops at this check, so this run would fail the moment it starts. Use a runner with a larger disk, or a smaller package."
             df -h "$RUNNER_TEMP" || true
             exit 1
           fi
