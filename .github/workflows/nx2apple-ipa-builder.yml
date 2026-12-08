@@ -443,12 +443,12 @@ jobs:
           # package sizes (it writes an extracted RomFS of about that size) plus 6 GiB
           # of shader cache and slack; mirror that here so the reason is obvious.
           NEED_BYTES=$(( GAME_BYTES + 6 * 1024 * 1024 * 1024 ))
-          echo "Disk: game ${GAME_BYTES} B, free ${AVAIL_BYTES} B, want about ${WANT_BYTES} B"
+          echo "Disk: game $(( GAME_BYTES / 1048576 )) MiB, free $(( AVAIL_BYTES / 1073741824 )) GiB, want about $(( WANT_BYTES / 1073741824 )) GiB"
           if (( AVAIL_BYTES < WANT_BYTES )); then
-            echo "::warning::Tight disk: ${AVAIL_BYTES} B free, about ${WANT_BYTES} B wanted (the game, an extracted RomFS and the IPA). If the build fails on space, re-run with romfs_mode: separate."
+            echo "::warning::Tight disk: $(( AVAIL_BYTES / 1073741824 )) GiB free, about $(( WANT_BYTES / 1073741824 )) GiB wanted (the game, an extracted RomFS and the IPA). If the build fails on space, re-run with romfs_mode: separate."
           fi
           if (( AVAIL_BYTES < NEED_BYTES )); then
-            echo "::error::Not enough disk to build: ${AVAIL_BYTES} B free, ${NEED_BYTES} B needed (the game's size again for the extracted RomFS, plus 6 GiB of shader cache and slack). build_ipa_from_nsp.py stops at this check, so this run would fail the moment it starts. Use a runner with a larger disk, or a smaller package."
+            echo "::error::Not enough disk to build: $(( AVAIL_BYTES / 1073741824 )) GiB free, $(( NEED_BYTES / 1073741824 )) GiB needed (the game's size again for the extracted RomFS, plus 6 GiB of shader cache and slack). build_ipa_from_nsp.py stops at this check, so this run would fail the moment it starts. Use a runner with a larger disk, or a smaller package."
             df -h "$RUNNER_TEMP" || true
             exit 1
           fi
