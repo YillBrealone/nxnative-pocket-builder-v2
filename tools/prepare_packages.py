@@ -57,6 +57,29 @@ def subprocess_error_line(res: subprocess.CompletedProcess, secret: str = "") ->
     return f"exit code {res.returncode}: {cleaned[-1]}"
 
 
+ARCHIVE_ORG_DETAILS = re.compile(r"(?i)^https?://(?:www\.)?archive\.org/details/([^/?#]+)")
+
+
+def archive_org_details_id(url: str) -> str | None:
+    """The item id when the URL is an archive.org item page rather than one of its files."""
+    match = ARCHIVE_ORG_DETAILS.match(url.strip())
+    return match.group(1) if match else None
+
+
+def html_page_note(path: Path) -> str:
+    """Say so when a downloaded 'file' is really a web page."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(512)
+    except OSError:
+        return ""
+    text = head.lstrip().lower()
+    if text.startswith(b"<!doctype html") or text.startswith(b"<html") or b"<html" in text[:64]:
+        first = head.lstrip().splitlines()[0][:80].decode("utf-8", "replace").strip()
+        return f" - it is a web page starting with `{first}`"
+    return ""
+
+
 def parse_download_tokens(raw: str) -> list[tuple[str, str, str]]:
     """Return list of (kind, target, raw_token) where kind in {'file', 'folder', 'direct'}."""
     tokens = [t.strip() for t in re.split(r"[\s,;]+", raw.strip()) if t.strip()]
@@ -100,6 +123,13 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
     env = dict(os.environ, HOME=str(gdown_home))
 
     for idx, (kind, target_id, _) in enumerate(items, 1):
+        item_id = archive_org_details_id(target_id)
+        if item_id:
+            raise RuntimeError(
+                f"{label}: that is the archive.org item page, not a file. Use the file's own link "
+                f"`https://archive.org/download/{item_id}/<file name>` - copy it from the item's "
+                "**Download Options** list (right-click -> Copy Link), not from the address bar."
+            )
         print(f"Downloading {label} item #{idx} ({kind})...", flush=True)
         if kind == "folder":
             output.mkdir(parents=True, exist_ok=True)
@@ -448,7 +478,12 @@ def ingest_download(work_dir: Path, game_dir: Path, label: str) -> None:
     else:
         ext = detect_package_extension(source)
         if not ext:
-            raise RuntimeError(f"{label} is not a recognized archive or NSP/XCI/NSZ/XCZ/NUP package.")
+            raise RuntimeError(
+                f"{label} is not a recognized archive or NSP/XCI/NSZ/XCZ/NUP package"
+                f"{html_page_note(source)} ({source.name}, {human_size(source.stat().st_size)}). "
+                "Use a link that downloads the file itself: an archive.org `/details/` page, a Google Drive "
+                "quota page and a site's landing page all return HTML."
+            )
         renamed = source.with_name(f"{label}{ext}")
         source.rename(renamed)
         add_package(renamed, game_dir, label)
