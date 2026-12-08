@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-06",
+  "updated_at": "2026-12-08",
   "tracks": {
     "nx2apple": {
       "label": "NX2Apple Patched (iPhone 15 Pro / M1+ Metal 4)",
@@ -27,7 +27,7 @@
       "repository": "seedds/nxnative",
       "branch": "main",
       "workflow_pins": {
-        "standard": "1005f7ef3825ab3bd51bad38c85ca85f315f095a"
+        "standard": "be3c24bff131f77102dac6f9f7d9fc75fd29e857"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
       "notes": "Upstream reference engine without fork patch queue.",
