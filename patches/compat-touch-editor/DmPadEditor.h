@@ -606,10 +606,10 @@ static void dm_edit_card_skin(UIView *v, CGFloat alpha) {
     return _minWidth;
 }
 // Swallow stray touches on the card's background so they never leak through to the controls underneath.
-- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
-- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
-- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
 @end
 
 // ---- DmPadMacroCard ----
@@ -845,10 +845,10 @@ static UIColor *dm_macro_mode_accent(int mode) {
     if (_minWidth <= 0) _minWidth = dm_edit_rows_width(_widthRows) + 28;
     return _minWidth;
 }
-- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; [self endEditing:YES]; }
-- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
-- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; [self endEditing:YES]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)ts withEvent:(nullable UIEvent *)e { (void)ts; (void)e; }
 @end
 
 NS_ASSUME_NONNULL_END
