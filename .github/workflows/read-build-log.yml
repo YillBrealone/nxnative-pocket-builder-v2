@@ -61,8 +61,13 @@ jobs:
           echo "### lines matching /${PATTERN}/ in the log artifact of run ${RUN_ID}"
           TOTAL="$(find build-log -type f | wc -l | tr -d ' ')"
           echo "artifact holds ${TOTAL} file(s)"
-          grep -a -E -r -- "${PATTERN}" build-log | head -n "${LIMIT}" | cut -c1-400 | while IFS= read -r line; do
-            echo "::notice title=build log::${line}"
-          done
-          COUNT="$(grep -a -E -c -r -- "${PATTERN}" build-log | awk -F: '{s+=$NF} END {print s+0}')"
-          echo "::notice title=build log::${COUNT} line(s) match; the first ${LIMIT} are above"
+          grep -a -E -r -- "${PATTERN}" build-log > /tmp/matches.txt || true
+          COUNT="$(wc -l < /tmp/matches.txt | tr -d ' ')"
+          if [ "$COUNT" = "0" ]; then
+            echo "::notice title=build log::no line matches /${PATTERN}/"
+          else
+            head -n "${LIMIT}" /tmp/matches.txt | cut -c1-400 | while IFS= read -r line; do
+              echo "::notice title=build log::${line}"
+            done
+            echo "::notice title=build log::${COUNT} line(s) match; the first ${LIMIT} are above"
+          fi
