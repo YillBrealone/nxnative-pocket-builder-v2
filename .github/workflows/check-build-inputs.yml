@@ -26,7 +26,6 @@ jobs:
           SECRET_KEYS_URL: ${{ secrets.Keys_URL }}
         run: |
           set -uo pipefail
-          for name in Game_URL Update_URL DLC_URL Keys_URL; do
-            var="SECRET_${name}"
-            if [ -n "${!var:-}" ]; then echo "::notice title=inputs::${name}: present"; else echo "::notice title=inputs::${name}: missing"; fi
+          for name in GAME_URL UPDATE_URL DLC_URL KEYS_URL; do
+            if [ -n "${!name:-}" ]; then echo "::notice title=inputs::${name//_/}: present"; else echo "::notice title=inputs::${name//_/}: missing"; fi
           done
