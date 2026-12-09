@@ -125,7 +125,9 @@ jobs:
             sleep 5
           done
           if [ -z "${token}" ]; then
-            echo "::error title=runtime log::the page carries no access token"
+            # A finished host page (410 gone, 404 missing) carries no token: its title says which.
+            title="$(grep -a -o -E '<title>[^<]*</title>' log/page.html | head -n 1 | sed -e 's/<[^>]*>//g')"
+            echo "::error title=runtime log::the page carries no access token (${title:-no title}); the link may have expired"
             exit 1
           fi
           echo "::notice title=runtime log::the page carries an access token"
