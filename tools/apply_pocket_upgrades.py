@@ -335,6 +335,51 @@ def fix_legacy_zero_image_arc(engine_dir: Path) -> str:
     return "nvn_zero_image_runtime.h: texture handed out through void* for ARC"
 
 
+NSO_MATCH_RELAXED_MARK = "except branches inside the matched function"
+
+NSO_MATCH_STRICT = (
+    "        if any(_pc_relative(w) for w, in struct.iter_unpack('<I', nb)): "
+    "raise ValueError('replacement must not contain PC-relative instructions')\n"
+)
+
+NSO_MATCH_RELAXED = (
+    "        for i, (w,) in enumerate(struct.iter_unpack('<I', nb)):\n"
+    "            # The fingerprint keeps a function's internal branches exact, so a branch that stays inside it "
+    "means the same on every build that matches. Anything else depends on an address\n"
+    "            branch = _relative(w)\n"
+    "            if _pc_relative(w) and not (branch and 0 <= delta + i * 4 + branch[1] < rule['size']):\n"
+    "                raise ValueError('replacement must not contain PC-relative instructions, "
+    "except branches inside the matched function')\n"
+)
+
+
+def relax_nso_match_branch_cuts(engine_dir: Path) -> str:
+    """Let the matcher accept a replacement's branch that stays inside the matched function.
+
+    The classic (iOS 16/17) export is a snapshot of the engine from before upstream relaxed this rule
+    (upstream commit dd6ce5bac1fd), so its `dm/tools/nso_match.py` refuses any replacement that holds a
+    PC-relative instruction, while the engine's later matcher accepts a branch that stays inside the matched
+    function: the function's fingerprint keeps its internal branches exact, so such a branch means the same on
+    every build that matches, and the rewriter writes the cut's bytes verbatim and checks the branches after.
+
+    A title's profile that was written against the later rule is then refused by the classic tree - the cut is
+    dropped and the bug it fixes stays in the game. This brings the classic tree's matcher up to the engine's
+    own later rule; trees that already have it are left alone.
+    """
+    path = engine_dir / "dm/tools/nso_match.py"
+    if not path.is_file():
+        return "nso_match.py: no matcher in this tree, nothing to relax"
+    text = path.read_text(encoding="utf-8")
+    if NSO_MATCH_RELAXED_MARK in text:
+        return "nso_match.py: already accepts a replacement's branch that stays inside the matched function"
+    if NSO_MATCH_STRICT not in text:
+        return "nso_match.py: no blanket refusal of PC-relative replacements found, left as it is"
+    patched = text.replace(NSO_MATCH_STRICT, NSO_MATCH_RELAXED)
+    compile(patched, str(path), "exec")
+    path.write_text(patched, encoding="utf-8")
+    return "nso_match.py: a replacement's branch that stays inside the matched function is accepted again"
+
+
 def audit_host_sources(engine_dir: Path) -> None:
     """Verify no literal Han characters remain in host UI sources or settings.tsv."""
     sources_dir = engine_dir / "dm/ios/Sources"
@@ -359,6 +404,7 @@ def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
     notes: list[str] = []
     notes.append(patch_hle_fs_efault(engine_dir))
     notes.append(fix_legacy_zero_image_arc(engine_dir))
+    notes.append(relax_nso_match_branch_cuts(engine_dir))
     notes.extend(localize_ios_sources(engine_dir))
     notes.extend(tune_stick_curve(engine_dir))
     if install_romfs_hook:
