@@ -848,6 +848,16 @@ def cmd_download_and_prepare(args: argparse.Namespace) -> None:
         profile_id = tid
     else:
         profile_id = "DEFAULT"
+        # No profile in this engine: the build surveys the packages and packs from a provisional profile, whose
+        # values are guessed from the game's files. That is a supported path, but a less certain build, and it is
+        # worth saying before an hour of shader work rather than after it.
+        print(
+            f"::warning title=No game profile in this engine for {tid}::"
+            f"dm/games/{tid} does not exist in the engine tree this workflow builds, so the build surveys the "
+            "packages and packs from a provisional profile: its values are guessed from the game's files, the game "
+            "may not boot, and the generated code can fail to compile. If another track's engine carries a profile "
+            "for this title, that track is the better one to build it with."
+        )
 
     ipa_filename = derive_ipa_filename(game_dir, engine_dir, tid)
     print(f"Detected Title ID: {tid} | Profile: {profile_id} | Output IPA: {ipa_filename}")
