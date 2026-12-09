@@ -304,7 +304,7 @@ static BOOL g_sampler_border_color;
 """
 
 BORDER_INIT_OLD = """    g_dev = MTLCreateSystemDefaultDevice();
-    if (!g_dev) MDIE("没有 Metal 设备");
+    if (!g_dev) MDIE("no Metal device");
 """
 
 BORDER_INIT_NEW = """    g_dev = MTLCreateSystemDefaultDevice();
@@ -313,7 +313,7 @@ BORDER_INIT_NEW = """    g_dev = MTLCreateSystemDefaultDevice();
 #else
     g_sampler_border_color = [g_dev supportsFamily:MTLGPUFamilyApple7];
 #endif
-    if (!g_dev) MDIE("没有 Metal 设备");
+    if (!g_dev) MDIE("no Metal device");
 """
 
 BORDER_WRAP_OLD = """static MTLSamplerAddressMode wrapm(int w) {
