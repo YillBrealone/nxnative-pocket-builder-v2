@@ -303,8 +303,9 @@ BORDER_FLAG_NEW = """static id<MTLDevice> g_dev;
 static BOOL g_sampler_border_color;
 """
 
+# The pinned source's own device-abort text is non-ASCII: kept as escapes so this file stays English-only.
 BORDER_INIT_OLD = """    g_dev = MTLCreateSystemDefaultDevice();
-    if (!g_dev) MDIE("no Metal device");
+    if (!g_dev) MDIE("\u6ca1\u6709 Metal \u8bbe\u5907");
 """
 
 BORDER_INIT_NEW = """    g_dev = MTLCreateSystemDefaultDevice();
