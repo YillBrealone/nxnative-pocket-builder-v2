@@ -115,44 +115,43 @@ jobs:
           set -uo pipefail
           set +e
           page="https://tempfile.org/${FILE_ID}"
-          token="$(grep -a -o -E 'data-access-token="[^"]*"' log/page.html | head -n 1 | sed -e 's/.*="//' -e 's/"$//')"
-          echo "::notice title=runtime log::the page's access token is ${token}"
-          ok=""
-          for url in \
-              "https://tempfile.org/api/access/${FILE_ID}?token=${token}" \
-              "https://tempfile.org/${FILE_ID}/access" \
-              "https://tempfile.org/access/${FILE_ID}" \
-              "https://tempfile.org/api/download-access/${FILE_ID}" \
-              "https://tempfile.org/api/file/${FILE_ID}/code" \
-              "https://tempfile.org/dl/${FILE_ID}" \
-              "https://tempfile.org/d/${FILE_ID}" \
-              "https://tempfile.org/get/${FILE_ID}" \
-              "https://tempfile.org/file/${FILE_ID}" \
-              "https://tempfile.org/api/download/${FILE_ID}" \
-              "https://tempfile.org/api/file/${FILE_ID}/content" \
-              "https://tempfile.org/${FILE_ID}/download" \
-              "https://tempfile.org/api/file/${FILE_ID}/download" \
-              "https://tempfile.org/api/file/${FILE_ID}" \
-              "${page}"; do
-            code="$(curl -sS -L --max-time 120 -A "Mozilla/5.0" -b log/cookies.txt -c log/cookies.txt \
-                -e "${page}" -o log/candidate.bin -w '%{http_code}' "${url}" || echo 000)"
-            size="$(wc -c < log/candidate.bin | tr -d ' ')"
-            echo "::notice title=runtime log::${url} -> http ${code}, ${size} byte(s)"
-            if [ "${code}" = "200" ] && [ "${size}" -gt 1024 ]; then
-              if head -c 64 log/candidate.bin | grep -aq '<'; then
-                continue
-              fi
-              mv log/candidate.bin log/body.txt
-              ok="${url}"
-              break
-            fi
+          : > log/page.html
+          token=""
+          for attempt in 1 2 3; do
+            curl -sS -L --max-time 120 -A "Mozilla/5.0" -c log/cookies.txt -o log/page.html "${page}"
+            token="$(grep -a -o -E 'data-access-token="[^"]*"' log/page.html | head -n 1 | sed -e 's/.*="//' -e 's/"$//')"
+            [ -n "${token}" ] && break
+            echo "::notice title=runtime log::attempt ${attempt} found no access token"
+            sleep 5
           done
-          if [ -z "${ok}" ]; then
-            echo "::error title=runtime log::no candidate URL returned the file"
+          if [ -z "${token}" ]; then
+            echo "::error title=runtime log::the page carries no access token"
             exit 1
           fi
-          echo "::notice title=runtime log::fetched ${ok}"
-          echo "lines=$(wc -l < log/body.txt | tr -d ' ') bytes=$(wc -c < log/body.txt | tr -d ' ')"
+          echo "::notice title=runtime log::the page carries an access token"
+          # The host asks the server for a short-lived download code and then goes to /<id>/f<code>/download.
+          code="$(curl -sS -L --max-time 120 -X POST -A "Mozilla/5.0" -b log/cookies.txt -c log/cookies.txt \
+                  -H 'Accept: application/json' -e "${page}" \
+                  "https://tempfile.org/api/access/${FILE_ID}/${token}" \
+                  | python3 -c "import json,sys; print(json.load(sys.stdin).get('code',''))" 2>/dev/null)"
+          echo "::notice title=runtime log::the server answered with a code of ${#code} character(s)"
+          if [ -z "${code}" ]; then
+            curl -sS -L --max-time 120 -X POST -A "Mozilla/5.0" -H 'Accept: application/json' -e "${page}" \
+                 "https://tempfile.org/api/access/${FILE_ID}/${token}" | head -c 400 | while IFS= read -r line; do
+              echo "::notice title=runtime log::${line}"
+            done
+            exit 1
+          fi
+          curl -sS -L --max-time 300 -A "Mozilla/5.0" -b log/cookies.txt -o log/body.txt \
+               -w '%{http_code} %{size_download}\n' "https://tempfile.org/${FILE_ID}/f${code}/download" > log/fetch.txt
+          echo "::notice title=runtime log::the file route answered $(cat log/fetch.txt)"
+          size="$(wc -c < log/body.txt | tr -d ' ')"
+          if [ "${size}" -lt 1024 ]; then
+            echo "::error title=runtime log::the file route returned ${size} byte(s)"
+            head -c 400 log/body.txt
+            exit 1
+          fi
+          echo "::notice title=runtime log::the log holds $(wc -l < log/body.txt | tr -d ' ') line(s) and ${size} byte(s)"
 
       - name: Report the interesting lines
         shell: bash
