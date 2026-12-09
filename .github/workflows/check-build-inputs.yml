@@ -1,0 +1,32 @@
+name: Check build inputs (diagnostics)
+
+# A build refuses to start when neither the dispatch input nor the repository
+# secret carries the game's link. This workflow only says which of the two is
+# present, so a failed dispatch can be told apart from a missing secret
+# without printing either value.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Report which inputs are present
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report which inputs are present
+        shell: bash
+        env:
+          SECRET_GAME_URL: ${{ secrets.Game_URL }}
+          SECRET_UPDATE_URL: ${{ secrets.Update_URL }}
+          SECRET_DLC_URL: ${{ secrets.DLC_URL }}
+          SECRET_KEYS_URL: ${{ secrets.Keys_URL }}
+        run: |
+          set -uo pipefail
+          for name in Game_URL Update_URL DLC_URL Keys_URL; do
+            var="SECRET_${name}"
+            if [ -n "${!var:-}" ]; then echo "::notice title=inputs::${name}: present"; else echo "::notice title=inputs::${name}: missing"; fi
+          done
