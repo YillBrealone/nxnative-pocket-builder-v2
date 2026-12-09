@@ -63,8 +63,18 @@ jobs:
           grep -a -o -E '.{0,160}(fetch\(|XMLHttpRequest|setTimeout|location\.href|\.download|prepareDownload|/download).{0,240}' log/page.html | head -n 30 | while IFS= read -r line; do
             echo "::notice title=runtime log::${line}"
           done
+          echo "### the page's first 3000 characters"
+          head -c 3000 log/page.html | tr -d '\r' | fold -w 200 | head -n 15 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
           ok=""
           for url in \
+              "https://tempfile.org/dl/${FILE_ID}" \
+              "https://tempfile.org/d/${FILE_ID}" \
+              "https://tempfile.org/get/${FILE_ID}" \
+              "https://tempfile.org/file/${FILE_ID}" \
+              "https://tempfile.org/api/download/${FILE_ID}" \
+              "https://tempfile.org/api/file/${FILE_ID}/content" \
               "https://tempfile.org/${FILE_ID}/download" \
               "https://tempfile.org/api/file/${FILE_ID}/download" \
               "https://tempfile.org/api/file/${FILE_ID}" \
