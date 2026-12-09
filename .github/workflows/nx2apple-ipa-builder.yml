@@ -496,7 +496,17 @@ jobs:
                 done
                 echo "::error::last line of ${XLOG}: $(tail -n 1 "$XLOG" 2>/dev/null | tr -d '\r' | cut -c1-300)"
               else
-                echo "::error::no xcodebuild log found under ${BUILD_DIR:-<no build dir>}"
+                echo "::error::no xcodebuild log found under ${BUILD_DIR:-<no build dir>}: the build stopped before xcodebuild"
+                # Then it stopped in one of the engine's own tools, which write a log each under logs/
+                # (rewrite_main.log for the NSO rewriter, extract_*.log, dmsh_build.log, ...): the newest two
+                # by name, with the lines that carry the reason.
+                if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR/logs" ]]; then
+                  for lf in $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null | head -n 2); do
+                    reason="$({ grep -a -E '\[RED\]|rror|assert|mismatch|Traceback|No such' "$lf" 2>/dev/null || true; } | tail -n 2 | tr -d '\r' | cut -c1-260 | paste -sd' | ' -)"
+                    if [[ -n "$reason" ]]; then echo "::error::$(basename "$lf"): ${reason}"; fi
+                  done
+                  echo "::error::last log line: $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null | head -n 1 | xargs -r tail -n 1 | tr -d '\r' | cut -c1-260)"
+                fi
               fi
               echo "::error::disk at failure: $(df -h "$RUNNER_TEMP" 2>/dev/null | tail -n 1) · build folder: $(du -sh "${BUILD_DIR:-$RUNNER_TEMP}" 2>/dev/null | awk '{print $1; exit}')"
               echo "::error::last build line: $(grep -a . "$BUILD_LOG" | tail -n 1 | tr -d '\r' | cut -c1-300)"
