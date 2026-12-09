@@ -78,15 +78,16 @@ jobs:
                   print(body)
                   print('-----')
           PY
+          curl -sS -L --max-time 60 -A "Mozilla/5.0" -o log/tf-shared.js "https://tempfile.org/js/tf-shared.js?ver=1.3.0" || true
           {
-            echo "### the page's inline code"
-            head -c 6000 log/inline.txt
-            echo
-            echo "### the host's own scripts"
-            for js in /js/interstitial.js /js/share.js /js/tf-shared.js; do
-              echo "--- ${js}"
-              curl -sS -L --max-time 60 -A "Mozilla/5.0" "https://tempfile.org${js}" | grep -a -o -E '.{0,120}(download|location\.href|\.href\s*=|window\.open).{0,200}' | head -n 12
-            done
+            echo "### the page's own data attributes"
+            grep -a -o -E 'data-(access-token|file-id|folder-id|token)="[^"]*"' log/page.html | head -n 10
+            echo "### the host's download code"
+            python3 - <<'PY'
+          text = open('log/tf-shared.js', encoding='utf-8', errors='replace').read()
+          index = text.find('downloadAccess')
+          print(text[max(0, index - 2500):index + 2500] if index >= 0 else text[:3000])
+          PY
           } > log/code.txt
           split -l 25 log/code.txt log/code.part.
           for part in log/code.part.*; do
