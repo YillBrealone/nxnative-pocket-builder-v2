@@ -380,6 +380,64 @@ def relax_nso_match_branch_cuts(engine_dir: Path) -> str:
     return "nso_match.py: a replacement's branch that stays inside the matched function is accepted again"
 
 
+NSO_MATCH_TRAP_CONST_OLD = (
+    "class MatchError(ValueError):\n"
+    "    pass\n"
+)
+
+NSO_MATCH_TRAP_CONST_NEW = (
+    "class MatchError(ValueError):\n"
+    "    pass\n"
+    "\n"
+    "\n"
+    "TRAP_WORD, BRK = 0xe7ffdefe, 0xd4200000  "
+    "# the word some compilers leave after a call that does not return, which Capstone cannot decode; brk #0\n"
+)
+
+NSO_MATCH_TRAP_BODY_OLD = (
+    "        ins = list(self.md.disasm(code, start))\n"
+    "        if len(ins) * 4 != len(code): raise MatchError(f'undecodable function at {start:#x}')\n"
+    "        words = list(struct.unpack('<' + 'I' * len(ins), code))\n"
+)
+
+NSO_MATCH_TRAP_BODY_NEW = (
+    "        words = list(struct.unpack('<' + 'I' * (len(code) // 4), code))\n"
+    "        # Decoded as brk so that the rest of the function can be read; the digest below still covers the word itself\n"
+    "        decode = struct.pack('<' + 'I' * len(words), *(BRK if w == TRAP_WORD else w for w in words))\n"
+    "        ins = list(self.md.disasm(decode, start))\n"
+    "        if len(ins) * 4 != len(code): raise MatchError(f'undecodable function at {start:#x}')\n"
+)
+
+
+def relax_nso_match_trap_word(engine_dir: Path) -> str:
+    """Let the matcher read a function that holds the word Capstone cannot decode.
+
+    Some compilers leave the word `0xe7ffdefe` after a call that does not return. Capstone cannot decode it, so a
+    matcher that hands the function's bytes to the disassembler as they are gives up on the whole function and
+    never reports a fingerprint for it - and a rule that names that function's fingerprint then never matches.
+    The engine's later matcher decodes that word as `brk` instead (so the rest of the function is still read) and
+    keeps the word itself in the digest, which is what makes a fingerprint from one tree the same as one from
+    another.
+
+    A profile's fingerprints are written against the tree that wrote them, so a tree that computes them differently
+    cannot match a rule written elsewhere. This brings the classic tree's matcher to the engine's own way of
+    reading a function, which is the same upstream commit that relaxed the rule about a replacement's branch.
+    """
+    path = engine_dir / "dm/tools/nso_match.py"
+    if not path.is_file():
+        return "nso_match.py: no matcher in this tree, nothing to change"
+    text = path.read_text(encoding="utf-8")
+    if "TRAP_WORD, BRK = " in text:
+        return "nso_match.py: already reads a function that holds the word Capstone cannot decode"
+    if NSO_MATCH_TRAP_CONST_OLD not in text or NSO_MATCH_TRAP_BODY_OLD not in text:
+        return "nso_match.py: no word Capstone cannot decode found, left as it is"
+    patched = text.replace(NSO_MATCH_TRAP_CONST_OLD, NSO_MATCH_TRAP_CONST_NEW, 1)
+    patched = patched.replace(NSO_MATCH_TRAP_BODY_OLD, NSO_MATCH_TRAP_BODY_NEW, 1)
+    compile(patched, str(path), "exec")
+    path.write_text(patched, encoding="utf-8")
+    return "nso_match.py: a function holding the word Capstone cannot decode is read again"
+
+
 NSO_MATCH_TEST_STRICT = (
     "    def test_relocations_in_replacement_are_rejected(self):\n"
     "        for w in (B(0, 4), ADRP(0, 0, 0x1000), 0x58000020):\n"
@@ -509,6 +567,7 @@ def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
     notes.append(patch_hle_fs_efault(engine_dir))
     notes.append(fix_legacy_zero_image_arc(engine_dir))
     notes.append(relax_nso_match_branch_cuts(engine_dir))
+    notes.append(relax_nso_match_trap_word(engine_dir))
     notes.append(relax_nso_match_tests(engine_dir))
     notes.extend(localize_ios_sources(engine_dir))
     notes.extend(tune_stick_curve(engine_dir))
