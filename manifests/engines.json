@@ -7,7 +7,7 @@
       "repository": "LNPANDY/NX2Apple",
       "branch": "main",
       "workflow_pins": {
-        "nx2apple": "24acbf9b3af75c9d5b43738b703d0a955b9166a6"
+        "nx2apple": "aec9f4f06d292a5ec0aab5ddc54f100cc977925e"
       },
       "upstream_nxnative_pin": {
         "nx2apple": "100a5f2fe9e5ec6425ac80c54e3ea555ca089baf"
