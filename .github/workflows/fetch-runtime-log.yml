@@ -1,0 +1,104 @@
+name: Fetch a runtime log (diagnostics)
+
+# A device runtime log is uploaded to a temporary host, not to this repository.
+# A runner can fetch it over plain HTTPS and report the interesting lines as
+# workflow annotations, so the log can be read without downloading anything
+# into the workspace.
+#
+# It only reads: it never rebuilds, and it never writes to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_id:
+        description: "TempFile file id (the short id in the file's URL)"
+        required: true
+        type: string
+      pattern:
+        description: "Only lines matching this regular expression"
+        required: false
+        type: string
+        default: "\\[RED\\]|错误|失败|fault|GPU|assert|MDIE|crash|Metal|panic|abort"
+      limit:
+        description: "How many matching lines to report"
+        required: false
+        type: string
+        default: "40"
+      head:
+        description: "How many lines of the beginning of the log to report"
+        required: false
+        type: string
+        default: "25"
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    name: Report the log's interesting lines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the log
+        shell: bash
+        env:
+          FILE_ID: ${{ inputs.file_id }}
+        run: |
+          set -uo pipefail
+          mkdir -p log
+          ok=""
+          for url in \
+              "https://tempfile.org/${FILE_ID}/download" \
+              "https://tempfile.org/api/file/${FILE_ID}/download" \
+              "https://tempfile.org/api/file/${FILE_ID}" \
+              "https://tempfile.org/${FILE_ID}"; do
+            echo "::notice title=runtime log::trying ${url}"
+            code="$(curl -sS -L --max-time 120 -A "Mozilla/5.0" -o log/candidate.bin -w '%{http_code}' "${url}" || echo 000)"
+            size="$(wc -c < log/candidate.bin | tr -d ' ')"
+            echo "::notice title=runtime log::${url} -> http ${code}, ${size} byte(s)"
+            if [ "${code}" = "200" ] && [ "${size}" -gt 1024 ]; then
+              if head -c 64 log/candidate.bin | grep -aq '<'; then
+                echo "::notice title=runtime log::${url} returned markup, not the file"
+                continue
+              fi
+              mv log/candidate.bin log/body.txt
+              ok="${url}"
+              break
+            fi
+          done
+          if [ -z "${ok}" ]; then
+            echo "::error title=runtime log::no candidate URL returned the file"
+            exit 1
+          fi
+          echo "::notice title=runtime log::fetched ${ok}"
+          echo "lines=$(wc -l < log/body.txt | tr -d ' ') bytes=$(wc -c < log/body.txt | tr -d ' ')"
+
+      - name: Report the interesting lines
+        shell: bash
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          LIMIT: ${{ inputs.limit }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          set -uo pipefail
+          total="$(wc -l < log/body.txt | tr -d ' ')"
+          echo "::notice title=runtime log::the log holds ${total} line(s)"
+          echo "### first ${HEAD} line(s)"
+          head -n "${HEAD}" log/body.txt | cut -c1-500 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
+          echo "### last 20 line(s)"
+          tail -n 20 log/body.txt | cut -c1-500 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
+          echo "### lines matching /${PATTERN}/"
+          grep -a -E -- "${PATTERN}" log/body.txt > /tmp/matches.txt || true
+          count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
+          echo "::notice title=runtime log::${count} line(s) match; the first ${LIMIT} are below"
+          head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
+          echo "### the most common line shapes (digits and hex replaced)"
+          sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' log/body.txt | cut -c1-120 | sort | uniq -c | sort -rn | head -n 25 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
