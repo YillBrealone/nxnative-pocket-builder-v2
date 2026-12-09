@@ -166,6 +166,43 @@ json.dump({"dropped": dropped}, sys.stdout)
     return dropped
 
 
+GENERATED_TABLES = ("shader_map.tsv", "shader_facts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "c1_full.tsv")
+
+TABLES_NOTE = (
+    "# The generated shader tables (shader_map.tsv, shader_facts.tsv, shader_pairs.tsv, pso_pairs.tsv, c1_full.tsv) are",
+    "# gitignored in the engine this profile comes from, so it ships without them; the build makes them from the game's",
+    "# own files when the version it packs is one the profile's tables were not made from (scripts/build_ipa_from_nsp.py,",
+    "# derive_profile), so this stands for the version they are missing for. The rest of the profile is used as it is.",
+)
+
+
+def marks_tables_missing(profile_dir: Path, title_id: str) -> str | None:
+    """Point the version row at tables this profile does not carry, so the build derives them instead of checking them.
+
+    A profile in the engine that owns it keeps its split tables in the working tree: they are gitignored, so a copy taken
+    from the repository has none. The build compares the split's tables with the profile's and stops on the first missing
+    one (FileNotFoundError: .../shader_map.tsv). Naming a version the tables were not made from is how the engine is told
+    to derive them from this build's own files - it does the same for any version the profile was not brought up on - and
+    keeps the profile's keys, settings and notes. Returns the version it named before, or None when nothing changed.
+    """
+    pdir = profile_dir / title_id
+    game = pdir / "game.tsv"
+    if not game.is_file() or any((pdir / name).is_file() for name in GENERATED_TABLES):
+        return None
+    out, was = [], None
+    for line in game.read_text(encoding="utf-8").splitlines():
+        fields = line.split("\t")
+        if fields[0] == "shader_versions" and was is None:
+            was = fields[1] if len(fields) > 1 else ""
+            out += list(TABLES_NOTE) + ["shader_versions\t0"]
+            continue
+        out.append(line)
+    if was is None:
+        return None
+    game.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return was
+
+
 def validates(engine_dir: Path, title_id: str, profile_dir: Path) -> tuple[bool, str]:
     """Whether the engine's own loader reads the ported profile, in a subprocess so its imports stay out of ours."""
     # The loader is lenient - it will hand back something for a profile folder it cannot parse - so the probe
@@ -244,7 +281,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     dropped = filter_patches(args.engine_dir, title_id, args.profile_dir)
+    marked = marks_tables_missing(args.profile_dir, title_id)
     print(f"{title_id}: took the profile from {repo}@{ref[:7]} ({', '.join(sorted(names))}); the engine's loader reads it.")
+    if marked is not None:
+        print(f"::notice title=Game profile tables will be derived::{repo}@{ref[:7]} ships the profile without its generated shader tables (they are gitignored there), so game.tsv names version 0 as the one its tables are missing for and the build makes them from the game's own files. The profile's keys, settings and notes still apply.")
     for kind, name, why in dropped:
         print(f"::warning title=Game profile patch dropped::{kind} rule {name!r} comes from {repo}@{ref[:7]} and this engine's nso_match refuses it ({why}), so it is not applied; the rest of the profile is.")
     print(f"::notice title=Game profile ported::{title_id}'s profile comes from {repo}@{ref[:7]}, which this engine's tree does not carry. The build uses it through DM_GAMES_DIR; the engine tree is untouched.")
