@@ -463,28 +463,26 @@ jobs:
             local status=${PIPESTATUS[0]}
             set -e
             if (( status != 0 )); then
-              echo "::error::the build exited ${status}; last lines of its log:"
-              tail -n 20 "$BUILD_LOG" | tr -d '\r' | while IFS= read -r line; do
-                if [[ -n "${line//[[:space:]]/}" ]]; then echo "::error::${line}"; fi
+              # GitHub keeps ten annotations per job, so they are spent on what answers the failure:
+              # xcodebuild's compile errors first, then one line each of disk, build size and the last
+              # progress line. The build's own log is where the error is; the step's output is only progress.
+              XLOG=""
+              for cand in "${BUILD_DIR:-}/build/ios/pkg/build.log" "${BUILD_DIR:-}/build/ios/build.log"; do
+                if [[ -n "${BUILD_DIR:-}" && -f "$cand" ]]; then XLOG="$cand"; break; fi
               done
-              # The step's own output ends in progress lines; the reason is usually in a log it never shows.
-              # xcodebuild writes build/ios/pkg/build.log, whose compile errors are one line each, and the
-              # disk figures say whether the build simply ran out of room.
-              XLOG="${BUILD_DIR:-}/build/ios/pkg/build.log"
-              if [[ -n "${BUILD_DIR:-}" && -f "$XLOG" ]]; then
-                echo "::error::errors from ${XLOG}:"
-                { grep -a "error:" "$XLOG" || true; } | tail -n 20 | tr -d '\r' | while IFS= read -r line; do
-                  echo "::error::${line}"
-                done
-                echo "::error::last lines of ${XLOG}:"
-                { tail -n 15 "$XLOG" || true; } | tr -d '\r' | while IFS= read -r line; do
-                  if [[ -n "${line//[[:space:]]/}" ]]; then echo "::error::${line}"; fi
-                done
+              if [[ -z "$XLOG" && -n "${BUILD_DIR:-}" && -d "$BUILD_DIR" ]]; then
+                XLOG="$(find "$BUILD_DIR" -maxdepth 6 -name build.log -type f 2>/dev/null | head -n 1)"
               fi
-              echo "::error::disk at failure: $(df -h "$RUNNER_TEMP" 2>/dev/null | tail -n 1)"
-              if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR" ]]; then
-                echo "::error::build folder: $(du -sh "$BUILD_DIR" 2>/dev/null | awk '{print $1; exit}')"
+              if [[ -n "$XLOG" ]]; then
+                { grep -a "error:" "$XLOG" || true; } | head -n 5 | tr -d '\r' | cut -c1-400 | while IFS= read -r line; do
+                  echo "::error::xcodebuild: ${line}"
+                done
+                echo "::error::last line of ${XLOG}: $(tail -n 1 "$XLOG" 2>/dev/null | tr -d '\r' | cut -c1-300)"
+              else
+                echo "::error::no xcodebuild log found under ${BUILD_DIR:-<no build dir>}"
               fi
+              echo "::error::disk at failure: $(df -h "$RUNNER_TEMP" 2>/dev/null | tail -n 1) · build folder: $(du -sh "${BUILD_DIR:-$RUNNER_TEMP}" 2>/dev/null | awk '{print $1; exit}')"
+              echo "::error::last build line: $(grep -a . "$BUILD_LOG" | tail -n 1 | tr -d '\r' | cut -c1-300)"
               exit "${status}"
             fi
           }
