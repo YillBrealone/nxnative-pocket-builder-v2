@@ -432,6 +432,58 @@ def relax_nso_match_tests(engine_dir: Path) -> str:
     return "test_nso_match.py: the test now matches the rule the tree uses"
 
 
+DERIVE_PROFILE_ANCHOR = re.compile(r"(?m)^([ ]+)disp = derive_profile\((.*)\)\n")
+
+
+def carry_profile_patches_into_derived(engine_dir: Path) -> str:
+    """Give the derived profile the source profile's patches.py, so the rewriter finds the title's rules.
+
+    A profile that lives outside the engine's own `dm/games` - one this repository ported in - has its rules
+    read from the first profile folder the rewriter finds for that title, and the folders on `DM_GAMES_DIR` are
+    searched in order. When the build derives a profile (the ported one ships no generated shader tables, so the
+    build makes them from the game's own files), the derived folder is put first, and it holds no `patches.py`:
+    the rewriter therefore finds no rule for the title, and the profile's function-matched cuts are never applied.
+    A profile registered in the engine's own `dm/games` keeps its rules, because that folder is searched first.
+
+    Copying the source profile's `patches.py` into the derived folder gives the title's rules to whichever
+    folder the rewriter reads, and leaves a registered profile's behaviour unchanged (its own folder is still
+    the one read, and the copy holds the same rules).
+    """
+    script = engine_dir / "scripts/build_ipa_from_nsp.py"
+    if not script.is_file():
+        raise RuntimeError(f"Missing build script: {script}")
+
+    text = script.read_text(encoding="utf-8")
+    if "NX_PROFILE_PATCHES" in text:
+        return "build_ipa_from_nsp.py: the derived profile already carries the source profile's patches.py"
+
+    matches = list(DERIVE_PROFILE_ANCHOR.finditer(text))
+    if len(matches) != 1:
+        raise RuntimeError(
+            "build_ipa_from_nsp.py: expected exactly one `disp = derive_profile(...)` anchor, "
+            f"found {len(matches)}"
+        )
+
+    indent = matches[0].group(1)
+    hook_lines = [
+        "# NX_PROFILE_PATCHES: the derived profile leaves the source profile's patches.py out (DERIVED_SKIP), and",
+        "# the rewriter takes a title's rules from the first profile folder it finds for that title. For a profile",
+        "# that lives outside the engine's own dm/games - one this repository ported in - that folder is the derived",
+        "# one, so the source profile's rules are never seen and its function-matched cuts are never applied.",
+        "_nx_src_patches = Path(g.dir) / 'patches.py'",
+        "_nx_dst_patches = Path(pdir) / g.id / 'patches.py'",
+        "if _nx_src_patches.is_file():",
+        "    _nx_dst_patches.parent.mkdir(parents=True, exist_ok=True)",
+        "    shutil.copyfile(_nx_src_patches, _nx_dst_patches)",
+        "    say(f\"the derived profile carries the source profile's patches.py ({_nx_dst_patches})\")",
+    ]
+    indented = "".join(indent + line + "\n" for line in hook_lines)
+    patched = text[: matches[0].end()] + indented + text[matches[0].end() :]
+    compile(patched, str(script), "exec")
+    script.write_text(patched, encoding="utf-8")
+    return "build_ipa_from_nsp.py: the derived profile carries the source profile's patches.py"
+
+
 def audit_host_sources(engine_dir: Path) -> None:
     """Verify no literal Han characters remain in host UI sources or settings.tsv."""
     sources_dir = engine_dir / "dm/ios/Sources"
@@ -462,6 +514,7 @@ def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
     notes.extend(tune_stick_curve(engine_dir))
     if install_romfs_hook:
         notes.append(install_separate_romfs_handoff(engine_dir))
+    notes.append(carry_profile_patches_into_derived(engine_dir))
     audit_host_sources(engine_dir)
     return notes
 
