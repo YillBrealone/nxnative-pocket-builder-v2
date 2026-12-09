@@ -1,0 +1,68 @@
+name: Read a build's log (diagnostics)
+
+# A build's own log is the only place some facts appear: which function patches
+# matched the game's build, what the shader split derived, what the packer
+# decided. The log is uploaded as an artifact, and a runner can read an
+# artifact of an earlier run of this repository - which is what this workflow
+# does, so a question about a finished build can be answered without waiting
+# for the next one.
+#
+# It only reads: it never rebuilds, and it never writes to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The run whose log to read (its number)"
+        required: true
+        type: string
+      artifact:
+        description: "The artifact to read (default: NxNative-Build-Logs)"
+        required: false
+        type: string
+        default: "NxNative-Build-Logs"
+      pattern:
+        description: "Only lines matching this regular expression (default: the ones a build reports about itself)"
+        required: false
+        type: string
+        default: "function patch|\\[RED\\]|shader|split|derivable|profile|pso_manifest|table|ROMFS|IPA"
+      limit:
+        description: "How many matching lines to report (default: 40)"
+        required: false
+        type: string
+        default: "40"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  read:
+    name: Report the lines that match
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the run's log artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.artifact }}
+          path: build-log
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Report the matching lines
+        shell: bash
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          LIMIT: ${{ inputs.limit }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          echo "### lines matching /${PATTERN}/ in the log artifact of run ${RUN_ID}"
+          TOTAL="$(find build-log -type f | wc -l | tr -d ' ')"
+          echo "artifact holds ${TOTAL} file(s)"
+          grep -a -E -- "${PATTERN}" -r build-log | head -n "${LIMIT}" | cut -c1-400 | while IFS= read -r line; do
+            echo "::notice title=build log::${line}"
+          done
+          COUNT="$(grep -a -E -c -- "${PATTERN}" -r build-log | awk -F: '{s+=$NF} END {print s+0}')"
+          echo "::notice title=build log::${COUNT} line(s) match; the first ${LIMIT} are above"
