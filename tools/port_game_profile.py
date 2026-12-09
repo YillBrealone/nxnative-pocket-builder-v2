@@ -73,6 +73,99 @@ def fetch_profile(repo: str, ref: str, title_id: str, dest: Path, token: str | N
     return names
 
 
+PATCH_KINDS = ("MATCH_CUTS", "MATCH_FRAME_STEP", "MATCH_STUBS")   # the tables nso_match.validate judges
+
+
+def filter_patches(engine_dir: Path, title_id: str, profile_dir: Path) -> list[tuple[str, str, str]]:
+    """Drop the patch rules this engine's nso_match would refuse, keeping everything else.
+
+    A profile from another track can carry function-matched rules written for a newer rewriter: the classic
+    (iOS 16/17) engine rejects any replacement holding a PC-relative instruction, so a cut that newer trees accept
+    as a branch inside the matched function stops the build there. Validating the rules with the engine's own
+    validate() and dropping only those keeps the rest of the profile - identity, shader tables, the pipeline
+    archive - in play. Returns [(kind, rule name, why)] for what was dropped.
+    """
+    patch_file = profile_dir / title_id / "patches.py"
+    tools = engine_dir / "dm" / "tools"
+    if not patch_file.is_file() or not (tools / "nso_match.py").is_file():
+        return []
+    probe = r"""
+import importlib.util, json, sys
+tools, patch_file, out = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, tools)
+import nso_match
+spec = importlib.util.spec_from_file_location("ported_patches", patch_file)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+tables = {name: getattr(module, name) for name in dir(module)
+          if name.isupper() and not name.startswith("_") and not callable(getattr(module, name))}
+dropped = []
+
+def keep(kind, rules, module_name):
+    kept = []
+    for rule in rules or []:
+        try:
+            nso_match.validate(rule)
+        except Exception as exc:
+            dropped.append([kind, str(rule.get("name", module_name)), str(exc)])
+            continue
+        kept.append(rule)
+    return kept
+
+for kind in ("MATCH_CUTS", "MATCH_FRAME_STEP", "MATCH_STUBS"):
+    table = tables.get(kind)
+    if not isinstance(table, dict):
+        continue
+    new_table = {}
+    for key, value in table.items():
+        if isinstance(value, list):                      # {module: [rules]}, what a profile's own file holds
+            kept = keep(kind, value, key)
+            if kept:
+                new_table[key] = kept
+        elif isinstance(value, dict):                    # {profile: {module: [rules]}}, as patch_nso.py tables it
+            modules = {}
+            for module_name, rules in value.items():
+                kept = keep(kind, rules, module_name)
+                if kept:
+                    modules[module_name] = kept
+            if modules:
+                new_table[key] = modules
+        else:
+            new_table[key] = value
+    if new_table:
+        tables[kind] = new_table
+    else:
+        tables.pop(kind, None)
+if dropped:
+    lines = ["# Written for this engine by tools/port_game_profile.py.",
+             "# Rules its nso_match refuses were dropped:"]
+    lines += ["#   %s %r: %s" % (kind, name, why) for kind, name, why in dropped]
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+        for name in sorted(tables):
+            f.write("%s = %r\n" % (name, tables[name]))
+json.dump({"dropped": dropped}, sys.stdout)
+"""
+    out = patch_file.with_name("patches.filtered.py")
+    try:
+        result = subprocess.run([sys.executable, "-c", probe, str(tools), str(patch_file), str(out)],
+                                capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode:
+        print(f"::warning title=Game profile patches left as they are::the engine's nso_match could not judge {patch_file.name}: {(result.stderr.strip().splitlines() or ['no output'])[-1]}")
+        return []
+    try:
+        dropped = [tuple(x) for x in json.loads(result.stdout.strip().splitlines()[-1])["dropped"]]
+    except (ValueError, KeyError, IndexError):
+        return []
+    if dropped:
+        out.replace(patch_file)
+    else:
+        out.unlink(missing_ok=True)
+    return dropped
+
+
 def validates(engine_dir: Path, title_id: str, profile_dir: Path) -> tuple[bool, str]:
     """Whether the engine's own loader reads the ported profile, in a subprocess so its imports stay out of ours."""
     # The loader is lenient - it will hand back something for a profile folder it cannot parse - so the probe
@@ -89,8 +182,9 @@ def validates(engine_dir: Path, title_id: str, profile_dir: Path) -> tuple[bool,
     env = dict(os.environ)
     env["DM_GAMES_DIR"] = os.pathsep.join([str(profile_dir)] + [d for d in env.get("DM_GAMES_DIR", "").split(os.pathsep) if d])
     try:
+        games = engine_dir / "dm" / "games"
         result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=180, env=env,
-                                cwd=engine_dir / "dm" / "games")
+                                cwd=games if games.is_dir() else engine_dir)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"the engine's loader did not run: {exc}"
     if result.returncode:
@@ -149,7 +243,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::warning title=Ported game profile rejected::{repo}@{ref[:7]}'s profile for {title_id} ({', '.join(names)}) does not load in this engine ({detail}); the build will use a provisional profile instead.")
         return 0
 
+    dropped = filter_patches(args.engine_dir, title_id, args.profile_dir)
     print(f"{title_id}: took the profile from {repo}@{ref[:7]} ({', '.join(sorted(names))}); the engine's loader reads it.")
+    for kind, name, why in dropped:
+        print(f"::warning title=Game profile patch dropped::{kind} rule {name!r} comes from {repo}@{ref[:7]} and this engine's nso_match refuses it ({why}), so it is not applied; the rest of the profile is.")
     print(f"::notice title=Game profile ported::{title_id}'s profile comes from {repo}@{ref[:7]}, which this engine's tree does not carry. The build uses it through DM_GAMES_DIR; the engine tree is untouched.")
     if args.github_env:
         with open(args.github_env, "a", encoding="utf-8") as f:
