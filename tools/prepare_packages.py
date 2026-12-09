@@ -114,7 +114,81 @@ def parse_download_tokens(raw: str) -> list[tuple[str, str, str]]:
     return results
 
 
+def _clear_output(output: Path) -> None:
+    """Remove what an earlier link left behind, so the next one is judged on its own."""
+    if output.is_dir():
+        for path in output.iterdir():
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+    elif output.exists():
+        output.unlink()
+
+
+def _fetch_item(kind: str, target_id: str, output: Path, env: dict, label: str) -> str | None:
+    """Fetch one link into output. Returns None when the file arrived, or why it did not."""
+    if kind == "folder":
+        output.mkdir(parents=True, exist_ok=True)
+        res = subprocess.run(
+            ["gdown", "--folder", target_id, "-O", str(output)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0 or not any(output.iterdir()):
+            return (f"Google Drive folder download failed ({subprocess_error_line(res, target_id)}). "
+                    "Check sharing permissions.")
+        return None
+    if output.name == "prod.keys":
+        if kind == "direct":
+            res = subprocess.run(
+                ["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-o", str(output), target_id],
+                capture_output=True,
+                text=True,
+            )
+        else:
+            res = subprocess.run(
+                ["gdown", target_id, "-O", str(output)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+        if res.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
+            return "Keys download failed or prod.keys is empty. Check the Keys_URL secret."
+        return None
+    if kind == "direct":
+        output.mkdir(parents=True, exist_ok=True)
+        res = subprocess.run(
+            ["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-O", "-J", target_id],
+            cwd=output,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0 or not any(output.iterdir()):
+            return (f"Direct download failed ({subprocess_error_line(res, target_id)}). "
+                    "Check the URL and access permissions: a signed or time-limited link "
+                    "(a `ts=` / `expires=` / `token=` query, a one-time link, or a link tied to a browser session) "
+                    "expires long before the job runs - host the file somewhere durable instead.")
+        return None
+    output.mkdir(parents=True, exist_ok=True)
+    res = gdown_with_retries(["gdown", target_id, "-O", str(output) + "/"], env, output, label)
+    if res is None or res.returncode != 0 or not any(output.iterdir()):
+        return (f"Google Drive download failed after {DRIVE_TRIES} attempts "
+                f"({subprocess_error_line(res, target_id) if res is not None else 'no result'}). "
+                "Check link sharing permissions and the drive quota: a per-file quota block follows the file, "
+                "so uploading it again as a new Drive file gets a link that downloads.")
+    return None
+
+
 def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
+    """Fetch the label's file from the first link that works.
+
+    A label's URL may name several links (separated by spaces or commas). Hosts fail for their own reasons -
+    a Drive file's per-file quota block, a host's bandwidth cap, a link that expired - so each link is tried in
+    turn and the first one that delivers the file ends the search. What an earlier link left behind is removed
+    first, so a link that half-downloaded cannot make the next one look like it succeeded.
+    """
     mask_value(url)
     items = parse_download_tokens(url)
     for kind, target_id, raw_tok in items:
@@ -126,71 +200,26 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
     gdown_home.chmod(0o700)
     env = dict(os.environ, HOME=str(gdown_home))
 
+    failures: list[str] = []
     for idx, (kind, target_id, _) in enumerate(items, 1):
         item_id = archive_org_details_id(target_id)
         if item_id:
-            raise RuntimeError(
-                f"{label}: that is the archive.org item page, not a file. Use the file's own link "
+            failures.append(
+                f"link #{idx}: that is the archive.org item page, not a file. Use the file's own link "
                 f"`https://archive.org/download/{item_id}/<file name>` - copy it from the item's "
                 "**Download Options** list (right-click -> Copy Link), not from the address bar."
             )
+            continue
         print(f"Downloading {label} item #{idx} ({kind})...", flush=True)
-        if kind == "folder":
-            output.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                ["gdown", "--folder", target_id, "-O", str(output)],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            if res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(
-                    f"Google Drive folder download failed for {label} ({subprocess_error_line(res, target_id)}). "
-                    "Check sharing permissions."
-                )
-        elif output.name == "prod.keys":
-            if kind == "direct":
-                res = subprocess.run(
-                    ["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-o", str(output), target_id],
-                    capture_output=True,
-                    text=True,
-                )
-            else:
-                res = subprocess.run(
-                    ["gdown", target_id, "-O", str(output)],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-            if res.returncode != 0 or not output.is_file() or output.stat().st_size == 0:
-                raise RuntimeError("Keys download failed or prod.keys is empty. Check the Keys_URL secret.")
-        elif kind == "direct":
-            output.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                ["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-delay", "5", "-O", "-J", target_id],
-                cwd=output,
-                capture_output=True,
-                text=True,
-            )
-            if res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(
-                    f"Direct download failed for {label} ({subprocess_error_line(res, target_id)}). "
-                    "Check the URL and access permissions: a signed or time-limited link "
-                    "(a `ts=` / `expires=` / `token=` query, a one-time link, or a link tied to a browser session) "
-                    "expires long before the job runs - host the file somewhere durable instead."
-                )
-        else:
-            output.mkdir(parents=True, exist_ok=True)
-            res = gdown_with_retries(["gdown", target_id, "-O", str(output) + "/"], env, output, label)
-            if res is None or res.returncode != 0 or not any(output.iterdir()):
-                raise RuntimeError(
-                    f"Google Drive download failed for {label} after {DRIVE_TRIES} attempts "
-                    f"({subprocess_error_line(res, target_id) if res is not None else 'no result'}). "
-                    "Check link sharing permissions and the drive quota: a per-file quota block follows the file, "
-                    "so uploading it again as a new Drive file gets a link that downloads."
-                )
-        report_downloaded(output, label)
-    print(f"Finished downloading {label}.", flush=True)
+        _clear_output(output)
+        why = _fetch_item(kind, target_id, output, env, label)
+        if why is None:
+            report_downloaded(output, label)
+            print(f"Finished downloading {label}.", flush=True)
+            return
+        failures.append(f"link #{idx}: {why}")
+        print(f"{label}: link #{idx} did not work ({why}); trying the next one", flush=True)
+    raise RuntimeError(f"None of the {len(items)} link(s) for {label} worked. " + " ".join(failures))
 
 
 DRIVE_TRIES = 3
