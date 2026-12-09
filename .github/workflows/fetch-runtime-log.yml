@@ -45,6 +45,7 @@ jobs:
           FILE_ID: ${{ inputs.file_id }}
         run: |
           set -uo pipefail
+          set +e
           mkdir -p log
           : > log/page.html
           page="https://tempfile.org/${FILE_ID}"
@@ -78,6 +79,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          set +e
           python3 - <<'PY' > log/inline.txt
           import re
           text = open('log/page.html', encoding='utf-8', errors='replace').read()
@@ -111,9 +113,17 @@ jobs:
           FILE_ID: ${{ inputs.file_id }}
         run: |
           set -uo pipefail
+          set +e
           page="https://tempfile.org/${FILE_ID}"
+          token="$(grep -a -o -E 'data-access-token="[^"]*"' log/page.html | head -n 1 | sed -e 's/.*="//' -e 's/"$//')"
+          echo "::notice title=runtime log::the page's access token is ${token}"
           ok=""
           for url in \
+              "https://tempfile.org/api/access/${FILE_ID}?token=${token}" \
+              "https://tempfile.org/${FILE_ID}/access" \
+              "https://tempfile.org/access/${FILE_ID}" \
+              "https://tempfile.org/api/download-access/${FILE_ID}" \
+              "https://tempfile.org/api/file/${FILE_ID}/code" \
               "https://tempfile.org/dl/${FILE_ID}" \
               "https://tempfile.org/d/${FILE_ID}" \
               "https://tempfile.org/get/${FILE_ID}" \
@@ -152,6 +162,7 @@ jobs:
           HEAD: ${{ inputs.head }}
         run: |
           set -uo pipefail
+          set +e
           total="$(wc -l < log/body.txt | tr -d ' ')"
           echo "::notice title=runtime log::the log holds ${total} line(s)"
           {
@@ -174,6 +185,7 @@ jobs:
           LIMIT: ${{ inputs.limit }}
         run: |
           set -uo pipefail
+          set +e
           grep -a -E -- "${PATTERN}" log/body.txt > /tmp/matches.txt || true
           count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
           echo "::notice title=runtime log::${count} line(s) match /${PATTERN}/; the first ${LIMIT} are below"
@@ -189,6 +201,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          set +e
           sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' log/body.txt | cut -c1-120 | sort | uniq -c | sort -rn | head -n 40 > log/shapes.txt
           split -l 25 log/shapes.txt log/shapes.part. || true
           for part in log/shapes.part.*; do
