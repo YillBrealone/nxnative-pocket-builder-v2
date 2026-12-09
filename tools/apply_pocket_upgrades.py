@@ -18,6 +18,10 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from classic_renderer_fixes import apply_classic_renderer_fixes
+
 MARK_REPREP = "REPREP fs ReadFile EFAULT retry fix"
 BUDGET = 64
 TOTAL_BUDGET = 4096
@@ -308,9 +312,12 @@ LEGACY_TEX_CALL = "id<MTLTexture> texture = nil; (void)tex_fast_rid(tid, &textur
 LEGACY_TEX_FIX = ("void *view = NULL; (void)tex_fast_rid(tid, &view);   /* " + MARK_TEX_ARC + " */\n"
                   "    id<MTLTexture> texture = (__bridge id<MTLTexture>)view;")
 
+LEGACY_RENDERER = "dm/gfx/nvn/nvn_mtl_legacy.inc"
+STRONG_TEX_FAST_RID = "tex_fast_rid(int tid, id<MTLTexture> __strong *out)"
+
 
 def fix_legacy_zero_image_arc(engine_dir: Path) -> str:
-    """Hand the classic tree's zero-image texture out through `void *`, which ARC allows.
+    """Hand the classic tree's zero-image texture out the way its renderer expects.
 
     The compatibility tree's classic (iOS 16/17) export overlays its own
     dm/gfx/nvn/legacy/nvn_zero_image_runtime.h, and that copy passes the address of an Objective-C pointer where
@@ -321,12 +328,27 @@ def fix_legacy_zero_image_arc(engine_dir: Path) -> str:
     ARC refuses the implicit conversion for an indirect pointer to an Objective-C pointer, so Xcode stops the build
     (error: implicit conversion of an indirect pointer to an Objective-C pointer to 'void **' is disallowed with ARC).
     The engine's own iOS 16/17 renderer hands the same texture out as `void *` and bridge-casts it, which is what this
-    restores. Tracks whose tree has no classic overlay are left alone.
+    restores.
+
+    When the classic renderer has been given the stronger hand-out (a texture that stays alive until Metal has been
+    told about it), the runtime must use that hand-out too: the two must agree on the pointer's type.
+    Tracks whose tree has no classic overlay are left alone.
     """
     path = engine_dir / "dm/gfx/nvn/nvn_zero_image_runtime.h"
     if not path.is_file():
         return "nvn_zero_image_runtime.h: no classic overlay in this tree, nothing to hand out"
     text = path.read_text(encoding="utf-8")
+    renderer = engine_dir / LEGACY_RENDERER
+    strong = False
+    if renderer.is_file():
+        strong = STRONG_TEX_FAST_RID in renderer.read_text(encoding="utf-8")
+    if strong:
+        if MARK_TEX_ARC in text:
+            path.write_text(text.replace(LEGACY_TEX_FIX, LEGACY_TEX_CALL), encoding="utf-8")
+            return "nvn_zero_image_runtime.h: texture handed out through a strong pointer, as the renderer does"
+        if LEGACY_TEX_CALL in text:
+            return "nvn_zero_image_runtime.h: texture hand-out already matches the renderer's strong pointer"
+        return "nvn_zero_image_runtime.h: texture hand-off not written the expected way, left as it is"
     if MARK_TEX_ARC in text:
         return "nvn_zero_image_runtime.h: ARC-safe texture hand-off already present"
     if LEGACY_TEX_CALL not in text:
@@ -565,6 +587,7 @@ def audit_host_sources(engine_dir: Path) -> None:
 def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
     notes: list[str] = []
     notes.append(patch_hle_fs_efault(engine_dir))
+    notes.extend(apply_classic_renderer_fixes(engine_dir))
     notes.append(fix_legacy_zero_image_arc(engine_dir))
     notes.append(relax_nso_match_branch_cuts(engine_dir))
     notes.append(relax_nso_match_trap_word(engine_dir))

@@ -56,6 +56,13 @@ jobs:
           grep -a -i -o -E '.{0,120}download.{0,160}' log/page.html | head -n 40 | while IFS= read -r line; do
             echo "::notice title=runtime log::${line}"
           done
+          echo "### the page's scripts"
+          grep -a -o -E '<script[^>]*>' log/page.html | head -n 20 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
+          grep -a -o -E '.{0,160}(fetch\(|XMLHttpRequest|setTimeout|location\.href|\.download|prepareDownload|/download).{0,240}' log/page.html | head -n 30 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
           ok=""
           for url in \
               "https://tempfile.org/${FILE_ID}/download" \
