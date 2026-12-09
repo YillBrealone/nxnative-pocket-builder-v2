@@ -23,12 +23,12 @@ on:
         description: "How many matching lines to report"
         required: false
         type: string
-        default: "40"
+        default: "60"
       head:
         description: "How many lines of the beginning of the log to report"
         required: false
         type: string
-        default: "25"
+        default: "40"
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Download the log
+      - name: Find the download route
         shell: bash
         env:
           FILE_ID: ${{ inputs.file_id }}
@@ -48,25 +48,30 @@ jobs:
           mkdir -p log
           page="https://tempfile.org/${FILE_ID}"
           curl -sS -L --max-time 120 -A "Mozilla/5.0" -c log/cookies.txt -o log/page.html "${page}" || true
-          echo "### the page's own URLs"
-          grep -oE '(https?://[^"'"'"'<> ]+|/[A-Za-z0-9_./-]*(api|download)[A-Za-z0-9_./-]*)' log/page.html | sort -u | head -n 60 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
+          echo "page bytes: $(wc -c < log/page.html | tr -d ' ')"
+          {
+            echo "### the page's own URLs"
+            grep -a -oE '(https?://[^"'"'"'<> ]+|/[A-Za-z0-9_./-]*(api|download|dl)[A-Za-z0-9_./-]*)' log/page.html | sort -u | head -n 40
+            echo "### the page's scripts"
+            grep -a -o -E '<script[^>]*>' log/page.html | head -n 20
+            echo "### the page's code that prepares a download"
+            grep -a -o -E '.{0,120}(fetch\(|XMLHttpRequest|setTimeout|location\.href|\.download|prepare|/dl/).{0,200}' log/page.html | head -n 30
+            echo "### the page's head"
+            head -c 2500 log/page.html
+          } > log/report.txt
+          # One annotation per 25 lines: a run may carry at most ten notices per step.
+          split -l 25 log/report.txt log/report.part.
+          for part in log/report.part.*; do
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
           done
-          echo "### the page's lines that mention a download"
-          grep -a -i -o -E '.{0,120}download.{0,160}' log/page.html | head -n 40 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
-          done
-          echo "### the page's scripts"
-          grep -a -o -E '<script[^>]*>' log/page.html | head -n 20 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
-          done
-          grep -a -o -E '.{0,160}(fetch\(|XMLHttpRequest|setTimeout|location\.href|\.download|prepareDownload|/download).{0,240}' log/page.html | head -n 30 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
-          done
-          echo "### the page's first 3000 characters"
-          head -c 3000 log/page.html | tr -d '\r' | fold -w 200 | head -n 15 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
-          done
+
+      - name: Download the log
+        shell: bash
+        env:
+          FILE_ID: ${{ inputs.file_id }}
+        run: |
+          set -uo pipefail
+          page="https://tempfile.org/${FILE_ID}"
           ok=""
           for url in \
               "https://tempfile.org/dl/${FILE_ID}" \
@@ -79,14 +84,12 @@ jobs:
               "https://tempfile.org/api/file/${FILE_ID}/download" \
               "https://tempfile.org/api/file/${FILE_ID}" \
               "${page}"; do
-            echo "::notice title=runtime log::trying ${url}"
             code="$(curl -sS -L --max-time 120 -A "Mozilla/5.0" -b log/cookies.txt -c log/cookies.txt \
                 -e "${page}" -o log/candidate.bin -w '%{http_code}' "${url}" || echo 000)"
             size="$(wc -c < log/candidate.bin | tr -d ' ')"
             echo "::notice title=runtime log::${url} -> http ${code}, ${size} byte(s)"
             if [ "${code}" = "200" ] && [ "${size}" -gt 1024 ]; then
               if head -c 64 log/candidate.bin | grep -aq '<'; then
-                echo "::notice title=runtime log::${url} returned markup, not the file"
                 continue
               fi
               mv log/candidate.bin log/body.txt
@@ -111,22 +114,39 @@ jobs:
           set -uo pipefail
           total="$(wc -l < log/body.txt | tr -d ' ')"
           echo "::notice title=runtime log::the log holds ${total} line(s)"
-          echo "### first ${HEAD} line(s)"
-          head -n "${HEAD}" log/body.txt | cut -c1-500 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
+          {
+            echo "### the first ${HEAD} line(s)"
+            head -n "${HEAD}" log/body.txt | cut -c1-500
+            echo "### the last 30 line(s)"
+            tail -n 30 log/body.txt | cut -c1-500
+          } > log/edges.txt
+          split -l 25 log/edges.txt log/edges.part.
+          for part in log/edges.part.*; do
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
           done
-          echo "### last 20 line(s)"
-          tail -n 20 log/body.txt | cut -c1-500 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
-          done
-          echo "### lines matching /${PATTERN}/"
+
+      - name: Report the matching lines
+        shell: bash
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -uo pipefail
           grep -a -E -- "${PATTERN}" log/body.txt > /tmp/matches.txt || true
           count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
-          echo "::notice title=runtime log::${count} line(s) match; the first ${LIMIT} are below"
-          head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
+          echo "::notice title=runtime log::${count} line(s) match /${PATTERN}/; the first ${LIMIT} are below"
+          head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 > log/matches.txt
+          split -l 25 log/matches.txt log/matches.part.
+          for part in log/matches.part.*; do
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
           done
-          echo "### the most common line shapes (digits and hex replaced)"
-          sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' log/body.txt | cut -c1-120 | sort | uniq -c | sort -rn | head -n 25 | while IFS= read -r line; do
-            echo "::notice title=runtime log::${line}"
+
+      - name: Report the most common line shapes
+        shell: bash
+        run: |
+          set -uo pipefail
+          sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' log/body.txt | cut -c1-120 | sort | uniq -c | sort -rn | head -n 40 > log/shapes.txt
+          split -l 25 log/shapes.txt log/shapes.part.
+          for part in log/shapes.part.*; do
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
           done
