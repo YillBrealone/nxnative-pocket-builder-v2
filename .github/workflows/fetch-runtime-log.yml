@@ -46,14 +46,25 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p log
+          page="https://tempfile.org/${FILE_ID}"
+          curl -sS -L --max-time 120 -A "Mozilla/5.0" -c log/cookies.txt -o log/page.html "${page}" || true
+          echo "### the page's own URLs"
+          grep -oE '(https?://[^"'"'"'<> ]+|/[A-Za-z0-9_./-]*(api|download)[A-Za-z0-9_./-]*)' log/page.html | sort -u | head -n 60 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
+          echo "### the page's lines that mention a download"
+          grep -a -i -o -E '.{0,120}download.{0,160}' log/page.html | head -n 40 | while IFS= read -r line; do
+            echo "::notice title=runtime log::${line}"
+          done
           ok=""
           for url in \
               "https://tempfile.org/${FILE_ID}/download" \
               "https://tempfile.org/api/file/${FILE_ID}/download" \
               "https://tempfile.org/api/file/${FILE_ID}" \
-              "https://tempfile.org/${FILE_ID}"; do
+              "${page}"; do
             echo "::notice title=runtime log::trying ${url}"
-            code="$(curl -sS -L --max-time 120 -A "Mozilla/5.0" -o log/candidate.bin -w '%{http_code}' "${url}" || echo 000)"
+            code="$(curl -sS -L --max-time 120 -A "Mozilla/5.0" -b log/cookies.txt -c log/cookies.txt \
+                -e "${page}" -o log/candidate.bin -w '%{http_code}' "${url}" || echo 000)"
             size="$(wc -c < log/candidate.bin | tr -d ' ')"
             echo "::notice title=runtime log::${url} -> http ${code}, ${size} byte(s)"
             if [ "${code}" = "200" ] && [ "${size}" -gt 1024 ]; then
