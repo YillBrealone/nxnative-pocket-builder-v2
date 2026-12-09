@@ -46,8 +46,15 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p log
+          : > log/page.html
           page="https://tempfile.org/${FILE_ID}"
-          curl -sS -L --max-time 120 -A "Mozilla/5.0" -c log/cookies.txt -o log/page.html "${page}" || true
+          for attempt in 1 2 3; do
+            if curl -sS -L --max-time 120 -A "Mozilla/5.0" -c log/cookies.txt -o log/page.html "${page}" && [ -s log/page.html ]; then
+              break
+            fi
+            echo "::notice title=runtime log::attempt ${attempt} did not fetch the page"
+            sleep 5
+          done
           echo "page bytes: $(wc -c < log/page.html | tr -d ' ')"
           {
             echo "### the page's own URLs"
@@ -60,10 +67,12 @@ jobs:
             head -c 2500 log/page.html
           } > log/report.txt
           # One annotation per 25 lines: a run may carry at most ten notices per step.
-          split -l 25 log/report.txt log/report.part.
+          split -l 25 log/report.txt log/report.part. || true
           for part in log/report.part.*; do
-            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+            [ -f "$part" ] || continue
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
           done
+          true
 
       - name: Read the page's own code
         shell: bash
@@ -89,10 +98,12 @@ jobs:
           print(text[max(0, index - 2500):index + 2500] if index >= 0 else text[:3000])
           PY
           } > log/code.txt
-          split -l 25 log/code.txt log/code.part.
+          split -l 25 log/code.txt log/code.part. || true
           for part in log/code.part.*; do
-            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+            [ -f "$part" ] || continue
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
           done
+          true
 
       - name: Download the log
         shell: bash
@@ -149,10 +160,12 @@ jobs:
             echo "### the last 30 line(s)"
             tail -n 30 log/body.txt | cut -c1-500
           } > log/edges.txt
-          split -l 25 log/edges.txt log/edges.part.
+          split -l 25 log/edges.txt log/edges.part. || true
           for part in log/edges.part.*; do
-            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+            [ -f "$part" ] || continue
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
           done
+          true
 
       - name: Report the matching lines
         shell: bash
@@ -165,17 +178,21 @@ jobs:
           count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
           echo "::notice title=runtime log::${count} line(s) match /${PATTERN}/; the first ${LIMIT} are below"
           head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 > log/matches.txt
-          split -l 25 log/matches.txt log/matches.part.
+          split -l 25 log/matches.txt log/matches.part. || true
           for part in log/matches.part.*; do
-            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+            [ -f "$part" ] || continue
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
           done
+          true
 
       - name: Report the most common line shapes
         shell: bash
         run: |
           set -uo pipefail
           sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' log/body.txt | cut -c1-120 | sort | uniq -c | sort -rn | head -n 40 > log/shapes.txt
-          split -l 25 log/shapes.txt log/shapes.part.
+          split -l 25 log/shapes.txt log/shapes.part. || true
           for part in log/shapes.part.*; do
-            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+            [ -f "$part" ] || continue
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
           done
+          true
