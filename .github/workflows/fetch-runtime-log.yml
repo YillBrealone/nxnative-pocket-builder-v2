@@ -85,7 +85,7 @@ jobs:
             echo "### the host's download code"
             python3 - <<'PY'
           text = open('log/tf-shared.js', encoding='utf-8', errors='replace').read()
-          index = text.find('downloadAccess')
+          index = text.rfind('downloadAccess')
           print(text[max(0, index - 2500):index + 2500] if index >= 0 else text[:3000])
           PY
           } > log/code.txt
