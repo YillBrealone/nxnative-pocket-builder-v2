@@ -21,6 +21,7 @@ import re
 import shutil
 import struct
 import subprocess
+import time
 import sys
 from urllib.parse import parse_qs, urlparse
 
@@ -180,19 +181,43 @@ def download_target(url: str, output: Path, work_dir: Path, label: str) -> None:
                 )
         else:
             output.mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                ["gdown", target_id, "-O", str(output) + "/"],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            if res.returncode != 0 or not any(output.iterdir()):
+            res = gdown_with_retries(["gdown", target_id, "-O", str(output) + "/"], env, output, label)
+            if res is None or res.returncode != 0 or not any(output.iterdir()):
                 raise RuntimeError(
-                    f"Google Drive download failed for {label} ({subprocess_error_line(res, target_id)}). "
-                    "Check link sharing permissions and the drive quota."
+                    f"Google Drive download failed for {label} after {DRIVE_TRIES} attempts "
+                    f"({subprocess_error_line(res, target_id) if res is not None else 'no result'}). "
+                    "Check link sharing permissions and the drive quota: a per-file quota block follows the file, "
+                    "so uploading it again as a new Drive file gets a link that downloads."
                 )
         report_downloaded(output, label)
     print(f"Finished downloading {label}.", flush=True)
+
+
+DRIVE_TRIES = 3
+DRIVE_WAITS = (60, 180)   # seconds between attempts: Drive's per-file quota refusals often clear in minutes
+
+
+def gdown_with_retries(args: list[str], env: dict, output: Path, label: str) -> subprocess.CompletedProcess | None:
+    """Run gdown, waiting out the transient refusals a busy or throttled Drive file answers with.
+
+    A public file that many runners have just pulled answers the download page with a quota notice, and gdown reports
+    it as `but Gdown can't. Please check connections and permissions.`; the same file usually downloads again a few
+    minutes later. Returns the last attempt's result (None if every attempt raised), and never retries a run that
+    produced a file, so a slow but working download is left alone.
+    """
+    res = None
+    for attempt in range(DRIVE_TRIES):
+        try:
+            res = subprocess.run(args, env=env, capture_output=True, text=True)
+        except OSError as exc:
+            return subprocess.CompletedProcess(args, 1, "", str(exc))
+        if res.returncode == 0 and any(output.iterdir()):
+            return res
+        if attempt + 1 < DRIVE_TRIES:
+            wait = DRIVE_WAITS[min(attempt, len(DRIVE_WAITS) - 1)]
+            print(f"{label}: Drive refused the download (attempt {attempt + 1} of {DRIVE_TRIES}), trying again in {wait}s", flush=True)
+            time.sleep(wait)
+    return res
 
 
 def report_downloaded(output: Path, label: str) -> None:
