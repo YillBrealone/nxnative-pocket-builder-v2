@@ -18,7 +18,7 @@ on:
         description: "Only lines matching this regular expression"
         required: false
         type: string
-        default: "\\[RED\\]|错误|失败|fault|GPU|assert|MDIE|crash|Metal|panic|abort"
+        default: "\\[RED\\]|fault|GPU|assert|MDIE|crash|Metal|panic|abort"
       limit:
         description: "How many matching lines to report"
         required: false
