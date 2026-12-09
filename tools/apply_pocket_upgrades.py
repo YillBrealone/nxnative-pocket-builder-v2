@@ -302,6 +302,39 @@ def install_separate_romfs_handoff(engine_dir: Path) -> str:
     return "build_ipa_from_nsp.py: installed guarded separate-RomFS handoff"
 
 
+MARK_TEX_ARC = "tex_fast_rid hand-off through void* (ARC)"
+
+LEGACY_TEX_CALL = "id<MTLTexture> texture = nil; (void)tex_fast_rid(tid, &texture);"
+LEGACY_TEX_FIX = ("void *view = NULL; (void)tex_fast_rid(tid, &view);   /* " + MARK_TEX_ARC + " */\n"
+                  "    id<MTLTexture> texture = (__bridge id<MTLTexture>)view;")
+
+
+def fix_legacy_zero_image_arc(engine_dir: Path) -> str:
+    """Hand the classic tree's zero-image texture out through `void *`, which ARC allows.
+
+    The compatibility tree's classic (iOS 16/17) export overlays its own
+    dm/gfx/nvn/legacy/nvn_zero_image_runtime.h, and that copy passes the address of an Objective-C pointer where
+    tex_fast_rid() takes a `void **`:
+
+        id<MTLTexture> texture = nil; (void)tex_fast_rid(tid, &texture);
+
+    ARC refuses the implicit conversion for an indirect pointer to an Objective-C pointer, so Xcode stops the build
+    (error: implicit conversion of an indirect pointer to an Objective-C pointer to 'void **' is disallowed with ARC).
+    The engine's own iOS 16/17 renderer hands the same texture out as `void *` and bridge-casts it, which is what this
+    restores. Tracks whose tree has no classic overlay are left alone.
+    """
+    path = engine_dir / "dm/gfx/nvn/nvn_zero_image_runtime.h"
+    if not path.is_file():
+        return "nvn_zero_image_runtime.h: no classic overlay in this tree, nothing to hand out"
+    text = path.read_text(encoding="utf-8")
+    if MARK_TEX_ARC in text:
+        return "nvn_zero_image_runtime.h: ARC-safe texture hand-off already present"
+    if LEGACY_TEX_CALL not in text:
+        return "nvn_zero_image_runtime.h: texture hand-off not written the ARC-unsafe way, left as it is"
+    path.write_text(text.replace(LEGACY_TEX_CALL, LEGACY_TEX_FIX), encoding="utf-8")
+    return "nvn_zero_image_runtime.h: texture handed out through void* for ARC"
+
+
 def audit_host_sources(engine_dir: Path) -> None:
     """Verify no literal Han characters remain in host UI sources or settings.tsv."""
     sources_dir = engine_dir / "dm/ios/Sources"
@@ -325,6 +358,7 @@ def audit_host_sources(engine_dir: Path) -> None:
 def apply_all(engine_dir: Path, install_romfs_hook: bool = True) -> list[str]:
     notes: list[str] = []
     notes.append(patch_hle_fs_efault(engine_dir))
+    notes.append(fix_legacy_zero_image_arc(engine_dir))
     notes.extend(localize_ios_sources(engine_dir))
     notes.extend(tune_stick_curve(engine_dir))
     if install_romfs_hook:
