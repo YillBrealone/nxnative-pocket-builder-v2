@@ -65,6 +65,34 @@ jobs:
             echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
           done
 
+      - name: Read the page's own code
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 - <<'PY' > log/inline.txt
+          import re
+          text = open('log/page.html', encoding='utf-8', errors='replace').read()
+          for match in re.finditer(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', text, re.S):
+              body = match.group(1).strip()
+              if body:
+                  print(body)
+                  print('-----')
+          PY
+          {
+            echo "### the page's inline code"
+            head -c 6000 log/inline.txt
+            echo
+            echo "### the host's own scripts"
+            for js in /js/interstitial.js /js/share.js /js/tf-shared.js; do
+              echo "--- ${js}"
+              curl -sS -L --max-time 60 -A "Mozilla/5.0" "https://tempfile.org${js}" | grep -a -o -E '.{0,120}(download|location\.href|\.href\s*=|window\.open).{0,200}' | head -n 12
+            done
+          } > log/code.txt
+          split -l 25 log/code.txt log/code.part.
+          for part in log/code.part.*; do
+            echo "::notice title=runtime log::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')"
+          done
+
       - name: Download the log
         shell: bash
         env:
