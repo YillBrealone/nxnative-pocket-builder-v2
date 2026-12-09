@@ -268,6 +268,23 @@ jobs:
             --game-dir "$RUNNER_TEMP/GameFiles" \
             --engine-dir engine-src
 
+      - name: Bring the game's profile from the standard engine when this one has none
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The tracks are forks with different dm/games folders: a title can have a profile in one and none in
+          # another. Without one the build guesses (a provisional profile), which is weaker and can generate code
+          # that does not compile. The profile is copied beside the engine and handed to the build through
+          # DM_GAMES_DIR, and the engine's own loader has to read it before it is used.
+          python pb-v2/tools/port_game_profile.py \
+            --engine-dir engine-src \
+            --title-id "$DETECTED_TITLE_ID" \
+            --profile-dir "$RUNNER_TEMP/game-profiles" \
+            --manifests pb-v2/manifests/engines.json
+
       - name: Pre-build summary
         shell: bash
         run: |
