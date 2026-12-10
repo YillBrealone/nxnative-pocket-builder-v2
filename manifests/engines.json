@@ -56,13 +56,17 @@
           ],
           "compat-classic": [
             "compat-shared.patch",
-            "compat-classic.patch"
+            "compat-classic.patch",
+            "DmPadSettings.h",
+            "DmPadEnvPref.h"
           ]
         },
         "workflow_input": "controls_editor",
         "default": true,
         "notes": "iOS 16.1/17.0 Metal 3 renderer compiles DmGamepad_legacy.inc, iOS 26 Metal 4 compiles DmGamepad.m, and the Classic 2D export carries its own DmGamepad.m: each host ships its own patch over the shared DmPadEditor.h + DmPadEditorRuntime.inc."
-      }
+      },
+      "classic_engine_pin": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14",
+      "classic_engine_pin_source_pin": "117bfe2bc5e858e1d6d9f899b84b7600577c565d"
     }
   }
 }

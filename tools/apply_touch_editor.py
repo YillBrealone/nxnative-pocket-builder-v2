@@ -38,6 +38,13 @@ COMPAT_MODERN = COMPAT_PATCH_DIR / "compat-modern.patch"
 COMPAT_CLASSIC = COMPAT_PATCH_DIR / "compat-classic.patch"
 COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
 
+# Files the Classic edition ships whole (no anchors to patch): the in-game Settings sheet and the small env.txt
+# writer it shares with the pad. They are copied, so a future edit never depends on matching a patch context.
+CLASSIC_SOURCES = {
+    "dm/ios/Sources/DmPadSettings.h": COMPAT_PATCH_DIR / "DmPadSettings.h",
+    "dm/ios/Sources/DmPadEnvPref.h": COMPAT_PATCH_DIR / "DmPadEnvPref.h",
+}
+
 NX2APPLE_MARKERS = {
     "dm/ios/Sources/DmPadGeometry.h": "dm_pad_custom_encode",
     "dm/ios/Sources/DmGamepad.m": "dm_pad_edit_begin",
@@ -88,7 +95,11 @@ MODERN_STEP = Step(
 )
 CLASSIC_STEP = Step(
     COMPAT_CLASSIC,
-    {f"{COMPAT_SOURCES}/DmGamepad.m": "DmPadEditorRuntime.inc"},
+    {
+        f"{COMPAT_SOURCES}/DmGamepad.m": "DmPadEditorRuntime.inc",
+        f"{COMPAT_SOURCES}/DmPadSettings.h": "DmPadSettingsSheet",
+        f"{COMPAT_SOURCES}/DmPadEnvPref.h": "dm_pad_env_set",
+    },
     requires=(f"{COMPAT_SOURCES}/DmGamepad.m",),
 )
 LEGACY_INC_STEP = Step(
@@ -211,6 +222,14 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
         print(f"  {step.patch.name}: already applied (idempotent).")
         return False
 
+    if step.patch == COMPAT_CLASSIC:   # whole-file drops the Classic patch cannot carry
+        for rel, src in CLASSIC_SOURCES.items():
+            target = engine_dir / rel
+            if src.is_file() and (not target.is_file() or target.read_text(encoding="utf-8", errors="replace") != src.read_text(encoding="utf-8")):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+                print(f"  {rel}: copied from {src.name}.")
+
     before = {rel: brace_delta(engine_dir / rel) for rel in step.markers if (engine_dir / rel).is_file()}
 
     check = _run(["git", "apply", "--check", str(step.patch)], engine_dir)
@@ -259,7 +278,56 @@ def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bo
 
     if not check_only:
         _verify_tests(engine_dir)
+        if variant == "compat-classic":
+            verify_classic_host(engine_dir)
         print(f"Verified the Touch Controls Layout Editor across {COMPAT_SOURCES} ({variant}).")
+
+
+CLASSIC_REQUIRED_INCLUDES = (
+    "#include \"DmPadEditor.h\"",
+    "#include \"DmPadSettings.h\"",
+)
+# Every symbol the cards and the sheet bring in that DmGamepad.m must see an include for before its interface.
+CLASSIC_NEEDS = {
+    "DmPadEditState": "DmPadEditor.h",
+    "DmPadEditCard": "DmPadEditor.h",
+    "DmPadMacroCard": "DmPadEditor.h",
+    "DmPadSettingsSheet": "DmPadSettings.h",
+}
+
+
+def verify_classic_host(engine_dir: Path) -> None:
+    """Compile-adjacent checks the marker scan cannot make.
+
+    The Classic host is Objective-C: an include that arrives after the @interface, or a symbol the editor
+    cards use but the host never includes, only fails on the macOS runner. These are cheap imitations of
+    the two mistakes that actually bite: include order, and a whole-file drop the patch does not carry.
+    """
+    sources = engine_dir / COMPAT_SOURCES
+    host = sources / "DmGamepad.m"
+    text = host.read_text(encoding="utf-8", errors="replace")
+    interface = text.find("@interface DmGamepad : UIView")
+    if interface < 0:
+        raise RuntimeError(f"{host} no longer declares @interface DmGamepad")
+    for inc in CLASSIC_REQUIRED_INCLUDES:
+        at = text.find(inc)
+        if at < 0:
+            raise RuntimeError(f"{host}: missing {inc}")
+        if at > interface:
+            raise RuntimeError(f"{host}: {inc} must come before @interface DmGamepad (it is at offset {at}, the interface at {interface})")
+    for symbol, header in CLASSIC_NEEDS.items():
+        if symbol not in text:
+            raise RuntimeError(f"{host}: the host never references {symbol}; the {header} integration is incomplete")
+    for rel in CLASSIC_SOURCES:
+        target = engine_dir / rel
+        if not target.is_file() or not target.read_text(encoding="utf-8", errors="replace").strip():
+            raise RuntimeError(f"{target}: the Classic edition ships this file whole and it is missing or empty")
+    editor = (sources / "DmPadEditor.h").read_text(encoding="utf-8", errors="replace")
+    if "dm_edit_gap" not in editor:
+        raise RuntimeError(f"{sources}/DmPadEditor.h: the card rows' flexible gap helper (dm_edit_gap) is gone")
+    for button_title in ('@"Hide"',):
+        if button_title not in editor:
+            raise RuntimeError(f"{sources}/DmPadEditor.h: the collapse button title {button_title} is gone")
 
 
 def _verify_tests(engine_dir: Path) -> None:
