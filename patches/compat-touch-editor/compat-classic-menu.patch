@@ -73,7 +73,7 @@ index 5acdf32..6cb294b 100644
      func applySaved() {
          for s in settings where !fixed.contains(s.env) {
 diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
-index f59564e..bfddeab 100644
+index f59564e..b78b518 100644
 --- a/dm/ios/Sources/front_ios.m
 +++ b/dm/ios/Sources/front_ios.m
 @@ -18,6 +18,7 @@
@@ -84,7 +84,7 @@ index f59564e..bfddeab 100644
  #include <stdatomic.h>
  static _Atomic int g_ios_screen_hz=60;
  int front_screen_max_fps(void) { return atomic_load(&g_ios_screen_hz); }
-@@ -220,6 +221,46 @@ UIViewController *front_ios_root(void) { return [DmRootVC new]; }
+@@ -220,6 +221,49 @@ UIViewController *front_ios_root(void) { return [DmRootVC new]; }
  - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = fit_16_9(self.view.bounds); }
  @end
  static UIWindow *g_tv; static int g_tv_mode_was = -1;
@@ -124,7 +124,10 @@ index f59564e..bfddeab 100644
 +        if (value) { if (g_root.fps) g_root.fps.hidden = atoi(value) == 0; }
 +        return true;
 +    }
-+    if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
++    if (!strcmp(env, "DM_TOUCH_HAPTICS")) {
++        if (value) { dm_gamepad_touch_feedback(atoi(value) != 0); }   // void: not a return value
++        return true;
++    }
 +    return false;
 +}
 +
