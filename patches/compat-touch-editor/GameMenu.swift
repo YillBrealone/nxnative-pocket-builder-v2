@@ -8,7 +8,7 @@ var gameMenuModel: LauncherModel?   // the settings screen's model (Launcher.swi
 
 // Front ends supply DM_GAME_MENU_TEXT in this order. Keep each position stable for older front ends.
 enum GameMenuText: Int, CaseIterable {
-    case moreSettings, controllerLayout, tap, fixedSetting
+    case moreSettings, controllerLayout, tap, fixedSetting, editLayout
 
     var english: String {
         switch self {
@@ -16,6 +16,7 @@ enum GameMenuText: Int, CaseIterable {
         case .controllerLayout: return "Controller layout"
         case .tap: return "Tap"
         case .fixedSetting: return "Set in env.txt"
+        case .editLayout: return "Edit Touch Layout"
         }
     }
 
@@ -42,17 +43,21 @@ private func gameMenuItems() -> [UIMenuElement] {
         UIAction(title: names[l], state: dm_pad_layout() == l ? .on : .off) { _ in dm_pad_layout_set(Int32(l)) }
     }
     let layout = UIMenu(title: GameMenuText.controllerLayout.text, options: .singleSelection, children: layouts)   // a choice's value shows in its submenu: a subtitle would make each row two lines
+    let editLayout = UIAction(title: GameMenuText.editLayout.text) { _ in dm_pad_edit_begin() }   // the Touch Controls Layout Editor (DmGamepad.m)
     var items: [UIMenuElement] = []
     var placed = false
     if let m = gameMenuModel {
         for section in m.sections {
             var rows: [UIMenuElement] = section == "Controls" ? [layout] : []
-            if section == "Controls" { placed = true }
+            if section == "Controls" {
+                placed = true
+                if dm_pad_edit_offered() { rows.append(editLayout) }
+            }
             for s in m.rows(in: section) where (s.kind == "choice" || s.kind == "toggle") && dm_setting_live(s.env, nil) { rows.append(gameMenuRow(m, s)) }
             if !rows.isEmpty { items.append(UIMenu(options: .displayInline, children: rows)) }
         }
     }
-    if !placed { items.insert(UIMenu(options: .displayInline, children: [layout]), at: 0) }
+    if !placed { items.insert(UIMenu(options: .displayInline, children: dm_pad_edit_offered() ? [layout, editLayout] : [layout]), at: 0) }
     items.append(Unmanaged<UIMenu>.fromOpaque(dm_quit_menu()).takeRetainedValue())   // Quit <game>, last and on its own: it opens the quit prompt (front_ios.m)
     return items
 }

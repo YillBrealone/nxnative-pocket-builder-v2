@@ -393,6 +393,17 @@ def verify_classic_host(engine_dir: Path) -> None:
     for fn in ("func choose(_ s: Setting", "func offeredOptions("):
         if fn not in settings_swift:
             raise RuntimeError(f"{sources}/LauncherSettings.swift: {fn!r} is missing; the menu saves choices through it")
+    # The editor is reached from the game menu. Shipping the menu without its "Edit Touch Layout" row silently
+    # removes the only way in, which is exactly what happened once: the compat engine adds that row in
+    # compat-modern.patch, which the Classic variant never applies.
+    menu_text = (sources / "GameMenu.swift").read_text(encoding="utf-8", errors="replace")
+    for need in ("Edit Touch Layout", "dm_pad_edit_begin()", "dm_pad_edit_offered()"):
+        if need not in menu_text:
+            raise RuntimeError(f"{sources}/GameMenu.swift: {need!r} is missing; the menu would offer no way into the Touch Controls Layout Editor")
+    header = (sources / "DmGameMenu.h").read_text(encoding="utf-8", errors="replace")
+    for need in ("bool dm_pad_edit_offered(void)", "void dm_pad_edit_begin(void)"):
+        if need not in header:
+            raise RuntimeError(f"{sources}/DmGameMenu.h: {need!r} is missing; GameMenu.swift calls it and would not link")
 
 
 def _verify_tests(engine_dir: Path) -> None:
