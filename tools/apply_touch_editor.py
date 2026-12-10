@@ -36,6 +36,7 @@ COMPAT_SOURCES = "dm/ios/Sources"
 COMPAT_SHARED = COMPAT_PATCH_DIR / "compat-shared.patch"
 COMPAT_MODERN = COMPAT_PATCH_DIR / "compat-modern.patch"
 COMPAT_CLASSIC = COMPAT_PATCH_DIR / "compat-classic.patch"
+COMPAT_CLASSIC_MENU = COMPAT_PATCH_DIR / "compat-classic-menu.patch"
 COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
 
 # Files the Classic edition ships whole (no anchors to patch): the in-game Settings sheet and the small env.txt
@@ -43,6 +44,9 @@ COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
 CLASSIC_SOURCES = {
     "dm/ios/Sources/DmPadSettings.h": COMPAT_PATCH_DIR / "DmPadSettings.h",
     "dm/ios/Sources/DmPadEnvPref.h": COMPAT_PATCH_DIR / "DmPadEnvPref.h",
+    # The in-game menu itself: the Classic engine has no GameMenu.swift of its own, so both files arrive whole.
+    "dm/ios/Sources/DmGameMenu.h": COMPAT_PATCH_DIR / "DmGameMenu.h",
+    "dm/ios/Sources/GameMenu.swift": COMPAT_PATCH_DIR / "GameMenu.swift",
 }
 
 NX2APPLE_MARKERS = {
@@ -108,12 +112,27 @@ LEGACY_INC_STEP = Step(
     requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
 )
 
+# The in-game menu's C side, applied after the editor: GameMenu.swift's callers (the pad's layout, the live
+# settings, Quit) and the bridging header that lets Swift see them.
+CLASSIC_MENU_STEP = Step(
+    COMPAT_CLASSIC_MENU,
+    {
+        f"{COMPAT_SOURCES}/DmGamepad.m": "dm_pad_layout_offered",
+        f"{COMPAT_SOURCES}/front_ios.m": "dm_setting_live",
+        f"{COMPAT_SOURCES}/GameMenu.swift": "gameMenuModel",
+        f"{COMPAT_SOURCES}/Launcher.swift": "gameMenuModel",
+        f"{COMPAT_SOURCES}/LauncherSettings.swift": "func choose",
+        f"{COMPAT_SOURCES}/DmIOS-Bridging-Header.h": "DmGameMenu.h",
+    },
+    requires=(f"{COMPAT_SOURCES}/DmGamepad.m", f"{COMPAT_SOURCES}/front_ios.m", f"{COMPAT_SOURCES}/GameMenu.swift"),
+)
+
 VARIANTS: dict[str, tuple[Step, ...]] = {
     # Both renderers of one compat tree compile a different host: Metal 4 uses DmGamepad.m,
     # the 16.1/17.0 Metal 3 renderer includes DmGamepad_legacy.inc from it.
     "compat": (SHARED_STEP, MODERN_STEP, LEGACY_INC_STEP),
     "compat-modern": (SHARED_STEP, MODERN_STEP),
-    "compat-classic": (SHARED_STEP, CLASSIC_STEP),
+    "compat-classic": (SHARED_STEP, CLASSIC_STEP, CLASSIC_MENU_STEP),
     "compat-legacy-inc": (SHARED_STEP, LEGACY_INC_STEP),
 }
 
@@ -164,11 +183,16 @@ def detect_variant(engine_dir: Path) -> str:
     modern_renderer_switch = "DM_NVN_MODERN_RENDERER" in text
     if (src / "DmGamepad_legacy.inc").is_file() and modern_renderer_switch:
         return "compat"          # one tree, both hosts: Metal 4 in DmGamepad.m, Metal 3 in the .inc
-    if not (src / "DmGameMenu.h").is_file():
-        return "compat-classic"  # the Classic 2D edition has neither the menu header nor the Swift menu
     if modern_renderer_switch:
         return "compat-modern"
-    return "nx2apple"
+    # The Classic edition is the widmonstertony host: it always declares DmMenuButton and the pad editor. The menu
+    # header is no longer a marker, because the Classic edition now carries the in-game menu too.
+    legacy_host = "dm_pad_menu_takes" in text or "DmMenuButton" in text
+    if legacy_host:
+        return "compat-classic"
+    if (src / "DmPadGeometry.h").is_file():
+        return "nx2apple"
+    return "compat-classic"
 
 
 def _run(cmd: list[str], engine_dir: Path) -> subprocess.CompletedProcess[str]:
@@ -346,6 +370,29 @@ def verify_classic_host(engine_dir: Path) -> None:
             raise RuntimeError(f"{sources}/DmPadSettings.h: the panel must be pinned to its body ({anchor} missing)")
     if "UIModalPresentationOverFullScreen" not in sheet:
         raise RuntimeError(f"{sources}/DmPadSettings.h: the sheet must not take the game's window")
+    # The in-game menu: GameMenu.swift builds it, so every C symbol it calls has to exist on this engine's side, and
+    # Swift can only see them through the bridging header. A missing one is a link error on the macOS runner.
+    menu_swift = sources / "GameMenu.swift"
+    if not menu_swift.is_file():
+        raise RuntimeError(f"{menu_swift}: the in-game menu is missing; the gear would fall back to the settings sheet")
+    bridging = (sources / "DmIOS-Bridging-Header.h").read_text(encoding="utf-8", errors="replace")
+    for header in ("DmGameMenu.h",):
+        if header not in bridging:
+            raise RuntimeError(f"{sources}/DmIOS-Bridging-Header.h: {header} must be visible to Swift, or the menu cannot call the pad")
+    hosting = {"DmGamepad.m": ("int dm_pad_layout(void)", "bool dm_pad_layout_offered(int", "void dm_pad_layout_set(int",
+                               "void dm_gamepad_touch_feedback(bool", "gearshape.fill"),
+               "front_ios.m": ("bool dm_setting_live(const char *env", "void *dm_quit_menu(void)")}
+    for name, symbols in hosting.items():
+        body = (sources / name).read_text(encoding="utf-8", errors="replace")
+        for symbol in symbols:
+            if symbol not in body:
+                raise RuntimeError(f"{sources}/{name}: {symbol!r} is missing; GameMenu.swift calls it and would not link")
+    if "gameMenuModel = model" not in (sources / "Launcher.swift").read_text(encoding="utf-8", errors="replace"):
+        raise RuntimeError(f"{sources}/Launcher.swift: the launcher must hand its model to the in-game menu (gameMenuModel)")
+    settings_swift = (sources / "LauncherSettings.swift").read_text(encoding="utf-8", errors="replace")
+    for fn in ("func choose(_ s: Setting", "func offeredOptions("):
+        if fn not in settings_swift:
+            raise RuntimeError(f"{sources}/LauncherSettings.swift: {fn!r} is missing; the menu saves choices through it")
 
 
 def _verify_tests(engine_dir: Path) -> None:
