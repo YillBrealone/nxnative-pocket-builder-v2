@@ -1,0 +1,136 @@
+diff --git a/dm/ios/Sources/DmIOS-Bridging-Header.h b/dm/ios/Sources/DmIOS-Bridging-Header.h
+index 70789d3..de696ff 100644
+--- a/dm/ios/Sources/DmIOS-Bridging-Header.h
++++ b/dm/ios/Sources/DmIOS-Bridging-Header.h
+@@ -1,2 +1,5 @@
+-// The Objective-C functions Launcher.swift calls (CloudSaves.h). project.yml points SWIFT_OBJC_BRIDGING_HEADER here.
++// The Objective-C functions the launcher and the in-game menu call. project.yml points SWIFT_OBJC_BRIDGING_HEADER here.
+ #import "CloudSaves.h"
++#import "DmGameMenu.h"   // GameMenu.swift: the in-game menu's C side (DmGamepad.m, front_ios.m)
++
++int front_screen_max_fps(void);   // front_ios.m: offeredOptions keeps 40/120 for a screen that shows them
+diff --git a/dm/ios/Sources/Launcher.swift b/dm/ios/Sources/Launcher.swift
+index 8afef61..2e49a58 100644
+--- a/dm/ios/Sources/Launcher.swift
++++ b/dm/ios/Sources/Launcher.swift
+@@ -185,9 +185,15 @@ private struct LauncherView: View {
+ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @convention(c) () -> Void) -> Bool {
+     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return false }
+     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return false }
+-    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); LauncherModel(file.settings).applySaved(); return false }
++    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" {
++        fputs("launcher: off (DM_LAUNCHER=0)\n", stderr)
++        let offModel = LauncherModel(file.settings)
++        gameMenuModel = offModel   // the in-game menu is then the only place to change a setting
++        offModel.applySaved(); return false
++    }
+     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
+     let model = LauncherModel(file.settings)
++    gameMenuModel = model   // the in-game menu shows and saves the same choices (GameMenu.swift)
+     var host: UIViewController?
+     let view = LauncherView(m: model) {
+         guard let h = host else { return }
+diff --git a/dm/ios/Sources/LauncherSettings.swift b/dm/ios/Sources/LauncherSettings.swift
+index 5acdf32..6cb294b 100644
+--- a/dm/ios/Sources/LauncherSettings.swift
++++ b/dm/ios/Sources/LauncherSettings.swift
+@@ -34,6 +34,19 @@ struct Setting: Decodable, Identifiable {
+ }
+ struct SettingsFile: Decodable { let settings: [Setting] }
+ 
++// The Frame rate row offers 40 and 120 only where the screen shows 120 Hz: on an iPhone or iPad the host's reading of
++// the game's screen (front_ios.m front_screen_max_fps: 60 on a screen below 120 Hz and in Low Power Mode). The value in
++// use stays listed, so a choice made on another screen is not dropped.
++func offeredOptions(_ s: Setting, current: String?) -> [[String]] {
++    let options = s.options ?? []
++    #if canImport(UIKit)
++    guard s.env == "DM_FPS_TARGET", front_screen_max_fps() < 120 else { return options }
++    return options.filter { ($0[0] != "120" && $0[0] != "40") || $0[0] == current }
++    #else
++    return options
++    #endif
++}
++
+ final class LauncherModel: ObservableObject {
+     let settings: [Setting]
+     let fixed: Set<String>      // set by an env file or by the launch environment: shown, not changed
+@@ -104,6 +117,17 @@ final class LauncherModel: ObservableObject {
+         }
+     }
+ 
++    // A choice made while the game runs (the in-game menu, GameMenu.swift): saved as Play saves it, so the settings
++    // screen shows it at the next start, and put in the environment. A value an env file or the launch fixed stays.
++    func choose(_ s: Setting, _ v: String) {
++        guard !fixed.contains(s.env), s.accepts(v) else { return }
++        values[s.env] = v; store(s, v); setenv(s.env, v, 1)
++        fputs("launcher: \(s.env)=\(v) (in-game menu)\n", stderr)
++    }
++    private func store(_ s: Setting, _ v: String) {
++        if !ignoreSaved { if s.isDefault(v) { defaults.removeObject(forKey: "launcher." + s.env) } else { defaults.set(v, forKey: "launcher." + s.env) } }
++    }
++
+     // DM_LAUNCHER=0: no screen, but the saved choices still apply (only DM_SAVED_CHOICES=0 ignores them); nothing is written
+     func applySaved() {
+         for s in settings where !fixed.contains(s.env) {
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index f59564e..b78b518 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -18,6 +18,7 @@
+ #include "DmAudioRetry.h"
+ #include "DmAudioBuffer.h"
+ #include "DmDisplayRefresh.h"
++#include "DmGameMenu.h"   // the in-game menu's front-end side, below
+ #include <stdatomic.h>
+ static _Atomic int g_ios_screen_hz=60;
+ int front_screen_max_fps(void) { return atomic_load(&g_ios_screen_hz); }
+@@ -220,6 +221,49 @@ UIViewController *front_ios_root(void) { return [DmRootVC new]; }
+ - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = fit_16_9(self.view.bounds); }
+ @end
+ static UIWindow *g_tv; static int g_tv_mode_was = -1;
++
++// ---- The in-game menu's front-end side (DmGameMenu.h; GameMenu.swift builds the menu) ----
++// value NULL asks whether env is one the running game can take at once; otherwise applies it. Only the settings this
++// engine can change while a game runs are offered: the console mode it already switches for a TV, the frame-rate
++// counter, and the pad's touch feedback. Everything else (rotation, custom viewport, audio mixing, the render
++// settings) needs the next start on this engine, so dm_setting_live answers no and GameMenu.swift leaves the row out
++// rather than offering a switch that would do nothing.
++// The in-game menu's last row, "Quit <game>". This engine has no quit prompt of its own, and a prompt that only
++// re-asked the same question would be worse than none, so the row does what leaving the app does: stop the game the
++// way the background path does (the cloud save gets its chance), then close. Destructive styling is kept so it reads
++// as the point of no return it is.
++void *dm_quit_menu(void) {
++    NSString *title = [NSString stringWithFormat:@"Quit %@", NSBundle.mainBundle.infoDictionary[@"CFBundleDisplayName"] ?: @"the game"];
++    UIAction *quit = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(UIAction *a) {
++        (void)a;
++        LOG("front end: quit from the in-game menu");
++        save_sync_flush(20000);   // the same bounded flush the background path waits for
++        dispatch_async(dispatch_get_main_queue(), ^{ exit(0); });
++    }];
++    quit.attributes = UIMenuElementAttributesDestructive;
++    return (void *)CFBridgingRetain([UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[quit]]);
++}
++bool dm_setting_live(const char *env, const char *value) {
++    if (!env || !g_root.game) return false;   // before the game is up every setting still belongs to the next start
++    if (!strcmp(env, "DM_OPMODE")) {
++        if (!value) return true;
++        int m = atoi(value) ? 1 : 0;
++        if (g_tv_mode_was >= 0) { g_tv_mode_was = m; LOG("front end: console mode %s once the TV is unplugged (in-game menu)", m ? "docked" : "handheld"); return true; }
++        dm_set_opmode(m);
++        LOG("front end: console mode %s (in-game menu)", m ? "docked" : "handheld");
++        return true;
++    }
++    if (!strcmp(env, "DM_SHOW_FPS")) {
++        if (value) { if (g_root.fps) g_root.fps.hidden = atoi(value) == 0; }
++        return true;
++    }
++    if (!strcmp(env, "DM_TOUCH_HAPTICS")) {
++        if (value) { dm_gamepad_touch_feedback(atoi(value) != 0); }   // void: not a return value
++        return true;
++    }
++    return false;
++}
++
+ static void tv_attach(void) {
+     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
+     [g_tv.rootViewController.view addSubview:v]; [g_tv.rootViewController.view setNeedsLayout];

@@ -12,13 +12,16 @@ Checks:
    - Only documented secret names are referenced.
    - No `pr merge`, `--auto`, or `auto-merge` commands exist in workflows.
    - No literal Han characters appear in workflow YAML or Pocket Builder scripts/patches.
-4. Python syntax compilation (`py_compile`) across all `tools/*.py`.
-5. Repository hygiene: no accidental keys, certificates, or game packages committed.
+4. The Classic engine revision a compat build actually compiles (`CLASSIC` in the
+   upstream `scripts/build_tonton_ios.py`) is the one the manifest pins.
+5. Python syntax compilation (`py_compile`) across all `tools/*.py`.
+6. Repository hygiene: no accidental keys, certificates, or game packages committed.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import py_compile
 import re
 import sys
@@ -184,6 +187,74 @@ def check_manifest(errors: list[str]) -> dict:
     return data
 
 
+CLASSIC_DECL_RE = re.compile(r"^CLASSIC\s*=\s*['\"]([0-9a-f]{40})['\"]", re.M)
+
+
+def check_classic_engine_pin(manifest: dict, errors: list[str]) -> None:
+    """The compat workflow builds a *revision inside* the pinned branch, not the branch tip.
+
+    `ci_helpers.py export-classic-compat` exports whatever `CLASSIC` names in the pinned
+    branch's `scripts/build_tonton_ios.py`. The editor patches and the manifest describe that
+    revision, so a pin whose `CLASSIC` moved on would ship an untested engine. Read the
+    workflow's compat `ref:` from disk and match the declared revision against the track.
+    """
+    track = (manifest.get("tracks") or {}).get("compat") or {}
+    compiled = track.get("classic_engine_pin")
+    if not isinstance(compiled, str) or not HEX40_RE.match(compiled):
+        errors.append("manifests/engines.json: track 'compat' needs classic_engine_pin as a 40-char lowercase hex SHA")
+        return
+    workflow = WORKFLOW_SLOT_FILES["compat"]
+    if not workflow.is_file():
+        return
+    text = workflow.read_text(encoding="utf-8")
+    m = re.search(r"widmonstertony/nxnative.*?ref:\s*([0-9a-fA-F]{40})", text, re.S)
+    if not m:
+        errors.append(f"{workflow.name}: could not find the widmonstertony/nxnative checkout pin")
+        return
+    branch_pin = m.group(1).lower()
+    recorded = track.get("classic_engine_pin_source_pin")
+    if recorded and recorded != branch_pin:
+        errors.append(
+            f"manifests/engines.json: track 'compat' classic_engine_pin was read at {recorded[:12]}, "
+            f"but the workflow now checks out {branch_pin[:12]}; re-read CLASSIC and update the manifest"
+        )
+    # Read CLASSIC from the pinned branch itself. In CI (PREFLIGHT_REQUIRE_NETWORK=1) a failure to reach
+    # GitHub is an error, so a broken guard cannot pass silently; locally it is skipped, because preflight
+    # must still run in a bare sandbox and developers are not always online.
+    if os.environ.get("PREFLIGHT_OFFLINE") == "1":
+        return
+    strict = os.environ.get("PREFLIGHT_REQUIRE_NETWORK") == "1"
+    import base64
+    import urllib.request
+    # api.github.com, not raw.githubusercontent.com: the API host is reachable from the same
+    # places the rest of this repo talks to GitHub, and answers with the file base64-encoded.
+    url = f"https://api.github.com/repos/widmonstertony/nxnative/contents/scripts/build_tonton_ios.py?ref={branch_pin}"
+    try:
+        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "preflight"})
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        source = base64.b64decode(payload["content"]).decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 - see above: fatal in CI, skipped locally
+        message = f"compat classic pin: could not read CLASSIC from {branch_pin[:12]} ({exc.__class__.__name__}: {exc})"
+        if strict:
+            errors.append(message)
+        else:
+            print(f"  ({message}; skipped)", file=sys.stderr)
+        return
+    found = CLASSIC_DECL_RE.search(source)
+    if not found:
+        errors.append("compat classic pin: no CLASSIC declaration in scripts/build_tonton_ios.py at the pinned branch")
+        return
+    if found.group(1) != compiled:
+        errors.append(
+            f"compat classic pin: CLASSIC at {branch_pin[:12]} is {found.group(1)[:12]}, "
+            f"but the manifest pins classic_engine_pin={compiled[:12]}; the editor patches build the CLASSIC revision"
+        )
+
+
 def check_workflows(manifest: dict, errors: list[str]) -> None:
     if not WORKFLOWS_DIR.is_dir():
         errors.append(f"Missing workflows directory: {WORKFLOWS_DIR}")
@@ -333,6 +404,7 @@ def main() -> int:
     manifest = check_manifest(errors)
     if manifest:
         check_workflows(manifest, errors)
+        check_classic_engine_pin(manifest, errors)
     check_python_and_patches(errors)
     check_repo_hygiene(errors)
 

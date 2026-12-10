@@ -36,7 +36,18 @@ COMPAT_SOURCES = "dm/ios/Sources"
 COMPAT_SHARED = COMPAT_PATCH_DIR / "compat-shared.patch"
 COMPAT_MODERN = COMPAT_PATCH_DIR / "compat-modern.patch"
 COMPAT_CLASSIC = COMPAT_PATCH_DIR / "compat-classic.patch"
+COMPAT_CLASSIC_MENU = COMPAT_PATCH_DIR / "compat-classic-menu.patch"
 COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
+
+# Files the Classic edition ships whole (no anchors to patch): the in-game Settings sheet and the small env.txt
+# writer it shares with the pad. They are copied, so a future edit never depends on matching a patch context.
+CLASSIC_SOURCES = {
+    "dm/ios/Sources/DmPadSettings.h": COMPAT_PATCH_DIR / "DmPadSettings.h",
+    "dm/ios/Sources/DmPadEnvPref.h": COMPAT_PATCH_DIR / "DmPadEnvPref.h",
+    # The in-game menu itself: the Classic engine has no GameMenu.swift of its own, so both files arrive whole.
+    "dm/ios/Sources/DmGameMenu.h": COMPAT_PATCH_DIR / "DmGameMenu.h",
+    "dm/ios/Sources/GameMenu.swift": COMPAT_PATCH_DIR / "GameMenu.swift",
+}
 
 NX2APPLE_MARKERS = {
     "dm/ios/Sources/DmPadGeometry.h": "dm_pad_custom_encode",
@@ -88,7 +99,11 @@ MODERN_STEP = Step(
 )
 CLASSIC_STEP = Step(
     COMPAT_CLASSIC,
-    {f"{COMPAT_SOURCES}/DmGamepad.m": "DmPadEditorRuntime.inc"},
+    {
+        f"{COMPAT_SOURCES}/DmGamepad.m": "DmPadEditorRuntime.inc",
+        f"{COMPAT_SOURCES}/DmPadSettings.h": "DmPadSettingsSheet",
+        f"{COMPAT_SOURCES}/DmPadEnvPref.h": "dm_pad_env_set",
+    },
     requires=(f"{COMPAT_SOURCES}/DmGamepad.m",),
 )
 LEGACY_INC_STEP = Step(
@@ -97,12 +112,27 @@ LEGACY_INC_STEP = Step(
     requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
 )
 
+# The in-game menu's C side, applied after the editor: GameMenu.swift's callers (the pad's layout, the live
+# settings, Quit) and the bridging header that lets Swift see them.
+CLASSIC_MENU_STEP = Step(
+    COMPAT_CLASSIC_MENU,
+    {
+        f"{COMPAT_SOURCES}/DmGamepad.m": "dm_pad_layout_offered",
+        f"{COMPAT_SOURCES}/front_ios.m": "dm_setting_live",
+        f"{COMPAT_SOURCES}/GameMenu.swift": "gameMenuModel",
+        f"{COMPAT_SOURCES}/Launcher.swift": "gameMenuModel",
+        f"{COMPAT_SOURCES}/LauncherSettings.swift": "func choose",
+        f"{COMPAT_SOURCES}/DmIOS-Bridging-Header.h": "DmGameMenu.h",
+    },
+    requires=(f"{COMPAT_SOURCES}/DmGamepad.m", f"{COMPAT_SOURCES}/front_ios.m", f"{COMPAT_SOURCES}/GameMenu.swift"),
+)
+
 VARIANTS: dict[str, tuple[Step, ...]] = {
     # Both renderers of one compat tree compile a different host: Metal 4 uses DmGamepad.m,
     # the 16.1/17.0 Metal 3 renderer includes DmGamepad_legacy.inc from it.
     "compat": (SHARED_STEP, MODERN_STEP, LEGACY_INC_STEP),
     "compat-modern": (SHARED_STEP, MODERN_STEP),
-    "compat-classic": (SHARED_STEP, CLASSIC_STEP),
+    "compat-classic": (SHARED_STEP, CLASSIC_STEP, CLASSIC_MENU_STEP),
     "compat-legacy-inc": (SHARED_STEP, LEGACY_INC_STEP),
 }
 
@@ -153,11 +183,16 @@ def detect_variant(engine_dir: Path) -> str:
     modern_renderer_switch = "DM_NVN_MODERN_RENDERER" in text
     if (src / "DmGamepad_legacy.inc").is_file() and modern_renderer_switch:
         return "compat"          # one tree, both hosts: Metal 4 in DmGamepad.m, Metal 3 in the .inc
-    if not (src / "DmGameMenu.h").is_file():
-        return "compat-classic"  # the Classic 2D edition has neither the menu header nor the Swift menu
     if modern_renderer_switch:
         return "compat-modern"
-    return "nx2apple"
+    # The Classic edition is the widmonstertony host: it always declares DmMenuButton and the pad editor. The menu
+    # header is no longer a marker, because the Classic edition now carries the in-game menu too.
+    legacy_host = "dm_pad_menu_takes" in text or "DmMenuButton" in text
+    if legacy_host:
+        return "compat-classic"
+    if (src / "DmPadGeometry.h").is_file():
+        return "nx2apple"
+    return "compat-classic"
 
 
 def _run(cmd: list[str], engine_dir: Path) -> subprocess.CompletedProcess[str]:
@@ -211,6 +246,14 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
         print(f"  {step.patch.name}: already applied (idempotent).")
         return False
 
+    if step.patch == COMPAT_CLASSIC:   # whole-file drops the Classic patch cannot carry
+        for rel, src in CLASSIC_SOURCES.items():
+            target = engine_dir / rel
+            if src.is_file() and (not target.is_file() or target.read_text(encoding="utf-8", errors="replace") != src.read_text(encoding="utf-8")):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+                print(f"  {rel}: copied from {src.name}.")
+
     before = {rel: brace_delta(engine_dir / rel) for rel in step.markers if (engine_dir / rel).is_file()}
 
     check = _run(["git", "apply", "--check", str(step.patch)], engine_dir)
@@ -259,7 +302,108 @@ def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bo
 
     if not check_only:
         _verify_tests(engine_dir)
+        if variant == "compat-classic":
+            verify_classic_host(engine_dir)
         print(f"Verified the Touch Controls Layout Editor across {COMPAT_SOURCES} ({variant}).")
+
+
+CLASSIC_REQUIRED_INCLUDES = (
+    "#include \"DmPadEditor.h\"",
+    "#include \"DmPadSettings.h\"",
+)
+# Every symbol the cards and the sheet bring in that DmGamepad.m must see an include for before its interface.
+CLASSIC_NEEDS = {
+    "DmPadEditState": "DmPadEditor.h",
+    "DmPadEditCard": "DmPadEditor.h",
+    "DmPadMacroCard": "DmPadEditor.h",
+    "DmPadSettingsSheet": "DmPadSettings.h",
+}
+
+
+def verify_classic_host(engine_dir: Path) -> None:
+    """Compile-adjacent checks the marker scan cannot make.
+
+    The Classic host is Objective-C: an include that arrives after the @interface, or a symbol the editor
+    cards use but the host never includes, only fails on the macOS runner. These are cheap imitations of
+    the two mistakes that actually bite: include order, and a whole-file drop the patch does not carry.
+    """
+    sources = engine_dir / COMPAT_SOURCES
+    host = sources / "DmGamepad.m"
+    text = host.read_text(encoding="utf-8", errors="replace")
+    interface = text.find("@interface DmGamepad : UIView")
+    if interface < 0:
+        raise RuntimeError(f"{host} no longer declares @interface DmGamepad")
+    for inc in CLASSIC_REQUIRED_INCLUDES:
+        at = text.find(inc)
+        if at < 0:
+            raise RuntimeError(f"{host}: missing {inc}")
+        if at > interface:
+            raise RuntimeError(f"{host}: {inc} must come before @interface DmGamepad (it is at offset {at}, the interface at {interface})")
+    for symbol, header in CLASSIC_NEEDS.items():
+        if symbol not in text:
+            raise RuntimeError(f"{host}: the host never references {symbol}; the {header} integration is incomplete")
+    for rel in CLASSIC_SOURCES:
+        target = engine_dir / rel
+        if not target.is_file() or not target.read_text(encoding="utf-8", errors="replace").strip():
+            raise RuntimeError(f"{target}: the Classic edition ships this file whole and it is missing or empty")
+    editor = (sources / "DmPadEditor.h").read_text(encoding="utf-8", errors="replace")
+    if "dm_edit_gap" not in editor:
+        raise RuntimeError(f"{sources}/DmPadEditor.h: the card rows' flexible gap helper (dm_edit_gap) is gone")
+    for button_title in ('@"Hide"',):
+        if button_title not in editor:
+            raise RuntimeError(f"{sources}/DmPadEditor.h: the collapse button title {button_title} is gone")
+    # The Classic door is the gear between - and +, as on the other engines.
+    for marker in ('gearshape.fill', 'padGearCenter'):
+        if marker not in text:
+            raise RuntimeError(f"{host}: the Settings gear ({marker}) is missing; the pad has no way into its settings")
+    # A UIButton subview on the pad would eat the game's touches unless the host filters them.
+    if 'hitTest:' not in text:
+        raise RuntimeError(f"{host}: the gear needs -hitTest:withEvent: so it only takes touches in its own circle")
+    # The sheet's panel takes its height from its body. A scroll view with no intrinsic height collapsed it to a
+    # thin bar once; keep the panel anchored to its content and free of a nested scroll view.
+    sheet = (sources / "DmPadSettings.h").read_text(encoding="utf-8", errors="replace")
+    if "UIScrollView" in sheet:
+        raise RuntimeError(f"{sources}/DmPadSettings.h: a scroll view with no height collapses the panel; size it from its body")
+    for anchor in ("body.topAnchor constraintEqualToAnchor:_panel.topAnchor",
+                   "body.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor"):
+        if anchor not in sheet:
+            raise RuntimeError(f"{sources}/DmPadSettings.h: the panel must be pinned to its body ({anchor} missing)")
+    if "UIModalPresentationOverFullScreen" not in sheet:
+        raise RuntimeError(f"{sources}/DmPadSettings.h: the sheet must not take the game's window")
+    # The in-game menu: GameMenu.swift builds it, so every C symbol it calls has to exist on this engine's side, and
+    # Swift can only see them through the bridging header. A missing one is a link error on the macOS runner.
+    menu_swift = sources / "GameMenu.swift"
+    if not menu_swift.is_file():
+        raise RuntimeError(f"{menu_swift}: the in-game menu is missing; the gear would fall back to the settings sheet")
+    bridging = (sources / "DmIOS-Bridging-Header.h").read_text(encoding="utf-8", errors="replace")
+    for header in ("DmGameMenu.h",):
+        if header not in bridging:
+            raise RuntimeError(f"{sources}/DmIOS-Bridging-Header.h: {header} must be visible to Swift, or the menu cannot call the pad")
+    hosting = {"DmGamepad.m": ("int dm_pad_layout(void)", "bool dm_pad_layout_offered(int", "void dm_pad_layout_set(int",
+                               "void dm_gamepad_touch_feedback(bool", "gearshape.fill"),
+               "front_ios.m": ("bool dm_setting_live(const char *env", "void *dm_quit_menu(void)")}
+    for name, symbols in hosting.items():
+        body = (sources / name).read_text(encoding="utf-8", errors="replace")
+        for symbol in symbols:
+            if symbol not in body:
+                raise RuntimeError(f"{sources}/{name}: {symbol!r} is missing; GameMenu.swift calls it and would not link")
+    if "gameMenuModel = model" not in (sources / "Launcher.swift").read_text(encoding="utf-8", errors="replace"):
+        raise RuntimeError(f"{sources}/Launcher.swift: the launcher must hand its model to the in-game menu (gameMenuModel)")
+    settings_swift = (sources / "LauncherSettings.swift").read_text(encoding="utf-8", errors="replace")
+    for fn in ("func choose(_ s: Setting", "func offeredOptions("):
+        if fn not in settings_swift:
+            raise RuntimeError(f"{sources}/LauncherSettings.swift: {fn!r} is missing; the menu saves choices through it")
+    # The editor is reached from the game menu. Shipping the menu without its "Edit Touch Layout" row silently
+    # removes the only way in, which is exactly what happened once: the compat engine adds that row in
+    # compat-modern.patch, which the Classic variant never applies.
+    menu_text = (sources / "GameMenu.swift").read_text(encoding="utf-8", errors="replace")
+    for need in ("Edit Touch Layout", "dm_pad_edit_begin()", "dm_pad_edit_offered()"):
+        if need not in menu_text:
+            raise RuntimeError(f"{sources}/GameMenu.swift: {need!r} is missing; the menu would offer no way into the Touch Controls Layout Editor")
+    header = (sources / "DmGameMenu.h").read_text(encoding="utf-8", errors="replace")
+    for need in ("bool dm_pad_edit_offered(void)", "void dm_pad_edit_begin(void)"):
+        if need not in header:
+            raise RuntimeError(f"{sources}/DmGameMenu.h: {need!r} is missing; GameMenu.swift calls it and would not link")
 
 
 def _verify_tests(engine_dir: Path) -> None:

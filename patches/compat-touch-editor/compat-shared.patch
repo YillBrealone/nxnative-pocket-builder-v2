@@ -1,17 +1,19 @@
 diff --git a/dm/ios/Sources/DmPadEditor.h b/dm/ios/Sources/DmPadEditor.h
 new file mode 100644
-index 0000000..8cdf062
+index 0000000..8413059
 --- /dev/null
 +++ b/dm/ios/Sources/DmPadEditor.h
-@@ -0,0 +1,854 @@
+@@ -0,0 +1,886 @@
 +// The Touch Controls Layout Editor's shared model and in-game cards (DmGamepad.m).
 +//
-+// The editor is opened from the in-game menu ("Edit Touch Layout") on the Metal 4 (26.0) build and from the small Edit pill
-+// beside the layout button (or a long press on it) on the classic iOS 16.1 / 17.0 build. It lets the player
++// The editor is opened from the in-game menu ("Edit Touch Layout") on the Metal 4 (26.0) build and, on the classic
++// iOS 16.1 / 17.0 build, from "Edit Touch Layout" in the small Settings sheet beside the layout button (DmPadSettings.h).
++// It lets the player
 +//   - resize every control, or one control on its own, from 40% to 400%,
 +//   - drag any control anywhere on the screen (2D and 3D layouts keep their own arrangement),
 +//   - fade the whole pad from 15% to 100%,
-+//   - edit A / B / X / Y on their own instead of the whole diamond ("Split ABXY"),
++//   - edit A / B / X / Y one at a time with nothing to turn on first; the open middle of the diamond still
++//     selects all four together, and the "Split ABXY" saved flag now only widens the gap between them,
 +//   - add up to 12 custom macro buttons that press a combination of Switch buttons (Hold / Toggle / Turbo).
 +// Everything is saved in NSUserDefaults for the next start, one set per layout mode (2D, 3D).
 +//
@@ -36,6 +38,10 @@ index 0000000..8cdf062
 +enum { DM_PAD_MACRO_HOLD = 0, DM_PAD_MACRO_TOGGLE, DM_PAD_MACRO_TURBO };
 +enum { DM_PAD_MACRO_MAX = 12, DM_PAD_MACRO_LABEL_MAX = 16 };
 +
++// The host's log line. DmPadEditor.h is included before DmGamepad.m's own LOG reaches these cards.
++#ifndef DM_PAD_LOG
++#define DM_PAD_LOG(...) fprintf(stderr, __VA_ARGS__)
++#endif
 +static const CGFloat DM_PAD_SCALE_MIN = 0.4;        // 40%
 +static const CGFloat DM_PAD_SCALE_MAX = 4.0;        // 400%
 +static const CGFloat DM_PAD_OPACITY_MIN = 0.15;     // 15%
@@ -352,16 +358,31 @@ index 0000000..8cdf062
 +    };
 +    return c;
 +}
++// A configuration button rebuilds its label on every state change, and its own title label wraps by default: on a
++// narrow screen a squeezed row then draws "Hide" as H/i/d/e down the button (a column of letters, not a title). Hold
++// the label to one line, in both the live label and the configuration's title, and never let the row shrink it below
++// its words: the spacer in the row gives way first.
 +static void dm_edit_one_line(UIButton *b) {
 +    b.titleLabel.numberOfLines = 1; b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 +    b.titleLabel.adjustsFontSizeToFitWidth = YES; b.titleLabel.minimumScaleFactor = 0.75;
-+    [b setContentCompressionResistancePriority:UILayoutPriorityRequired - 1 forAxis:UILayoutConstraintAxisHorizontal];
++    b.titleLabel.textAlignment = NSTextAlignmentCenter;
++    [b setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 +    [b setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
 +    [b.heightAnchor constraintGreaterThanOrEqualToConstant:30].active = YES;
 +    b.configurationUpdateHandler = ^(UIButton *btn) {   // a new title or state rebuilds the label: hold it to the one line
 +        btn.titleLabel.numberOfLines = 1; btn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 +        btn.titleLabel.adjustsFontSizeToFitWidth = YES; btn.titleLabel.minimumScaleFactor = 0.75;
++        btn.titleLabel.textAlignment = NSTextAlignmentCenter;
 +    };
++}
++// A flexible gap inside a horizontal row. A bare UIView has no intrinsic size and a low hugging priority, but a stack
++// still divides a shortfall by squeezing it; give it a real zero-width baseline and let every button outrank it.
++static UIView *dm_edit_gap(void) {
++    UIView *v = [UIView new];
++    [v.widthAnchor constraintGreaterThanOrEqualToConstant:0].active = YES;
++    [v setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
++    [v setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
++    return v;
 +}
 +static UILabel *dm_edit_flat_label(UILabel *l) {
 +    l.numberOfLines = 1; l.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -416,6 +437,7 @@ index 0000000..8cdf062
 +        : style == 1 ? [UIButtonConfiguration tintedButtonConfiguration] : [UIButtonConfiguration plainButtonConfiguration];
 +    c.title = title; c.buttonSize = UIButtonConfigurationSizeSmall; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
 +    c.contentInsets = NSDirectionalEdgeInsetsMake(5, 11, 5, 11);
++    c.titleLineBreakMode = NSLineBreakByClipping;   // one line, always: a squeezed title must not become a column
 +    c = dm_edit_flat_title(c, 13);
 +    if (tint) {
 +        c.baseForegroundColor = tint;
@@ -436,19 +458,28 @@ index 0000000..8cdf062
 +
 +        UILabel *title = dm_edit_label(@"Edit Layout", 15, UIFontWeightBold, 1);
 +        [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
++        [title setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 +        _badge = dm_edit_label(@"All Controls", 11, UIFontWeightSemibold, 0.95);
 +        _badge.textColor = cyan; _badge.textAlignment = NSTextAlignmentCenter; _badge.numberOfLines = 1;
++        _badge.lineBreakMode = NSLineBreakByClipping;
++        _badge.adjustsFontSizeToFitWidth = NO;
 +        _badge.backgroundColor = [cyan colorWithAlphaComponent:0.16];
-+        _badge.layer.cornerRadius = 9; _badge.layer.masksToBounds = YES;
-+        [_badge setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
++        _badge.layer.cornerRadius = 10; _badge.layer.masksToBounds = YES;
++        // The badge reads as a pill: its words set the width (plus the padding), it never shrinks below them, and the
++        // row's spacer closes up first. A fixed minimum width beside a low compression resistance used to crush it.
++        [_badge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
++        [_badge setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
 +        UIView *badgeWrap = [UIView new]; _badge.translatesAutoresizingMaskIntoConstraints = NO; [badgeWrap addSubview:_badge];
++        [badgeWrap setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
++        [badgeWrap setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
 +        [NSLayoutConstraint activateConstraints:@[
 +            [_badge.topAnchor constraintEqualToAnchor:badgeWrap.topAnchor], [_badge.bottomAnchor constraintEqualToAnchor:badgeWrap.bottomAnchor],
-+            [_badge.leadingAnchor constraintEqualToAnchor:badgeWrap.leadingAnchor], [_badge.trailingAnchor constraintEqualToAnchor:badgeWrap.trailingAnchor],
-+            [_badge.heightAnchor constraintEqualToConstant:20], [_badge.widthAnchor constraintGreaterThanOrEqualToConstant:72],
++            [_badge.leadingAnchor constraintEqualToAnchor:badgeWrap.leadingAnchor constant:8],
++            [_badge.trailingAnchor constraintEqualToAnchor:badgeWrap.trailingAnchor constant:-8],
++            [_badge.heightAnchor constraintEqualToConstant:20],
 +        ]];
 +
-+        UIView *topSpacer = [UIView new]; [topSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
++        UIView *topSpacer = dm_edit_gap();
 +        _allBtn = [self button:@"All" style:1 tint:cyan action:^{ if (weak.onSelectAll) weak.onSelectAll(); }];
 +        _allBtn.hidden = YES;
 +        _doneCompactBtn = [self button:@"Done" style:2 tint:nil action:^{ if (weak.onDone) weak.onDone(); }];
@@ -480,15 +511,15 @@ index 0000000..8cdf062
 +        _opacityValue = dm_edit_label(@"", 13, UIFontWeightMedium, 0.85);
 +        [_opacity addTarget:self action:@selector(opacityChanged) forControlEvents:UIControlEventValueChanged];
 +
-+        UILabel *apartName = dm_edit_flat_label(dm_edit_label(@"Split ABXY", 12, UIFontWeightMedium, 0.85));
-+        [apartName setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-+        _apart = [UISwitch new]; _apart.on = apart; _apart.transform = CGAffineTransformMakeScale(0.82, 0.82);
++        // A / B / X / Y are always edited one at a time, so there is no switch to turn on first. The switch is
++        // kept (hidden) so the saved split value still round-trips and a player's saved layout keeps its gap.
++        _apart = [UISwitch new]; _apart.on = apart;   // never added to a row: the switch is state only now
 +        [_apart addTarget:self action:@selector(apartChanged) forControlEvents:UIControlEventValueChanged];
-+        [_apart setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 +
-+        UIView *midSpacer = [UIView new]; [midSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
-+        _contextHint = dm_edit_flat_label(dm_edit_label(@"Tap a button to edit it", 11, UIFontWeightRegular, 0.5));
++        UIView *midSpacer = dm_edit_gap();
++        _contextHint = dm_edit_flat_label(dm_edit_label(@"Tap any button, including A B X Y on their own", 11, UIFontWeightRegular, 0.5));
 +        _contextHint.textAlignment = NSTextAlignmentRight;
++        _contextHint.numberOfLines = 1;
 +        [_contextHint setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
 +        _resetItemBtn = [self button:@"Reset Item" style:1 tint:danger action:^{ if (weak.onResetItem) weak.onResetItem(); }];
 +        _resetItemBtn.hidden = YES;
@@ -497,13 +528,14 @@ index 0000000..8cdf062
 +        _deleteMacroBtn = [self button:@"Delete" style:0 tint:danger action:^{ if (weak.onDeleteMacro) weak.onDeleteMacro(); }];
 +        _deleteMacroBtn.hidden = YES;
 +
-+        UIStackView *contextRow = [[UIStackView alloc] initWithArrangedSubviews:@[apartName, _apart, midSpacer, _contextHint, _resetItemBtn, _editMacroBtn, _deleteMacroBtn]];
++        UIStackView *contextRow = [[UIStackView alloc] initWithArrangedSubviews:@[midSpacer, _contextHint, _resetItemBtn, _editMacroBtn, _deleteMacroBtn]];
 +        contextRow.axis = UILayoutConstraintAxisHorizontal; contextRow.spacing = 6; contextRow.alignment = UIStackViewAlignmentCenter;
 +
 +        _addMacroBtn = [self button:@"+ Macro" style:1 tint:cyan action:^{ if (weak.onAddMacro) weak.onAddMacro(); }];
 +        UIButtonConfiguration *rcfg = [UIButtonConfiguration plainButtonConfiguration];
 +        rcfg.title = @"Reset"; rcfg.buttonSize = UIButtonConfigurationSizeSmall; rcfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
 +        rcfg.contentInsets = NSDirectionalEdgeInsetsMake(5, 11, 5, 11);
++        rcfg.titleLineBreakMode = NSLineBreakByClipping;
 +        rcfg = dm_edit_flat_title(rcfg, 13);
 +        rcfg.baseForegroundColor = danger;
 +        UIButton *resetBtn = [UIButton buttonWithConfiguration:rcfg primaryAction:nil];
@@ -514,7 +546,7 @@ index 0000000..8cdf062
 +        resetAllAct.attributes = UIMenuElementAttributesDestructive;
 +        resetBtn.menu = [UIMenu menuWithTitle:@"" children:@[resetLayoutAct, resetAllAct]];
 +
-+        UIView *botSpacer = [UIView new]; [botSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
++        UIView *botSpacer = dm_edit_gap();
 +        UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[
 +            _addMacroBtn, resetBtn, botSpacer,
 +            [self button:@"Cancel" style:1 tint:nil action:^{ if (weak.onCancel) weak.onCancel(); }],
@@ -560,7 +592,7 @@ index 0000000..8cdf062
 +}
 +- (void)setSelectionName:(NSString *)name isMacro:(BOOL)isMacro hasSelection:(BOOL)hasSelection scale:(CGFloat)scale opacity:(CGFloat)opacity apart:(BOOL)apart macroCount:(int)macroCount {
 +    _hasSelection = hasSelection;
-+    NSString *badge = [NSString stringWithFormat:@"  %@  ", name.length ? name : @"All Controls"];
++    NSString *badge = name.length ? name : @"All Controls";   // the pill adds its own padding
 +    BOOL full = macroCount >= DM_PAD_MACRO_MAX;
 +    if (![badge isEqualToString:_badge.text] || isMacro != _wasMacro || full != _wasFull) _minWidth = 0;   // the words changed: measure again
 +    _wasMacro = isMacro; _wasFull = full;
@@ -656,7 +688,7 @@ index 0000000..8cdf062
 +        _previewBadge.layer.cornerRadius = 11; _previewBadge.layer.masksToBounds = YES; _previewBadge.layer.borderWidth = 1;
 +        [_previewBadge.heightAnchor constraintEqualToConstant:24].active = YES;
 +        [_previewBadge.widthAnchor constraintGreaterThanOrEqualToConstant:76].active = YES;
-+        UIView *hSpacer = [UIView new]; [hSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
++        UIView *hSpacer = dm_edit_gap();
 +        UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[title, hSpacer, _previewBadge]];
 +        header.axis = UILayoutConstraintAxisHorizontal; header.spacing = 8; header.alignment = UIStackViewAlignmentCenter;
 +
@@ -736,7 +768,7 @@ index 0000000..8cdf062
 +            dm_edit_one_line(delBtn);
 +            [actViews addObject:delBtn];
 +        }
-+        UIView *bSpacer = [UIView new]; [bSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
++        UIView *bSpacer = dm_edit_gap();
 +        [actViews addObject:bSpacer];
 +
 +        UIButtonConfiguration *canCfg = [UIButtonConfiguration tintedButtonConfiguration];
@@ -823,7 +855,7 @@ index 0000000..8cdf062
 +        _gridBtn[i].configuration = c;
 +    }
 +    NSString *lbl = [self computedLabel];
-+    NSString *badge = lbl.length ? [NSString stringWithFormat:@"  %@  ", lbl] : @"  Pick buttons  ";
++    NSString *badge = lbl.length ? lbl : @"Pick buttons";   // the pill adds its own padding
 +    if (![badge isEqualToString:_previewBadge.text]) _minWidth = 0;
 +    _previewBadge.text = badge;
 +    _previewBadge.textColor = lbl.length ? accent : [UIColor colorWithWhite:0.6 alpha:1];
@@ -860,10 +892,10 @@ index 0000000..8cdf062
 +NS_ASSUME_NONNULL_END
 diff --git a/dm/ios/Sources/DmPadEditorRuntime.inc b/dm/ios/Sources/DmPadEditorRuntime.inc
 new file mode 100644
-index 0000000..c3d05ea
+index 0000000..ff1e8c1
 --- /dev/null
 +++ b/dm/ios/Sources/DmPadEditorRuntime.inc
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,507 @@
 +// The Touch Controls Layout Editor's runtime, included inside @implementation DmGamepad (DmPadEditor.h has the model and the cards).
 +//
 +// The two compat front ends differ in where their geometry comes from, so this file asks the host for it through a handful of methods:
@@ -1057,11 +1089,21 @@ index 0000000..c3d05ea
 +- (void)padEditChrome {   // the selection's outline, and the dim behind the card
 +    if (!_padEditHalo) return;
 +    if (_padEditSel < 0 || _padEditSel >= DM_PAD_EDIT_N || ![self padEditShown:_padEditSel]) { _padEditHalo.hidden = YES; return; }
-+    CGPoint c = [self padEditCenterOf:_padEditSel];
-+    CGFloat r = [self padEditRadiusOf:_padEditSel] + 7;
 +    [CATransaction begin]; [CATransaction setDisableActions:YES];
 +    _padEditHalo.hidden = NO;
-+    setPath(_padEditHalo, circlePath(c, r));
++    if (_padEditSel == DM_PAD_EDIT_FACE) {
++        // The diamond is one piece: its outline is the square the four keys sit in, not a ring around one of them.
++        CGPoint c = [self padEditCenterOf:DM_PAD_EDIT_FACE];
++        CGFloat h = 2 * [self padEditRadiusOf:DM_PAD_EDIT_A] + [self padEditRadiusOf:DM_PAD_EDIT_FACE] - [self padEditRadiusOf:DM_PAD_EDIT_A] + 7;
++        CGRect box = CGRectMake(c.x - h, c.y - h, 2 * h, 2 * h);
++        CGPathRef p = CGPathCreateWithRoundedRect(box, 26, 26, NULL);
++        _padEditHalo.path = p; _padEditHalo.shadowPath = p; CGPathRelease(p);
++    } else {
++        // One key (or any other control): a ring that hug its own drawn size, so picking "Button X" reads as X.
++        CGPoint c = [self padEditCenterOf:_padEditSel];
++        CGFloat r = [self padEditRadiusOf:_padEditSel] + 7;
++        setPath(_padEditHalo, circlePath(c, r));
++    }
 +    [CATransaction commit];
 +}
 +
@@ -1226,16 +1268,25 @@ index 0000000..c3d05ea
 +}
 +
 +- (int)padEditControlAtPoint:(CGPoint)p {   // the control drawn nearest to p, its own grab radius honoured
++    // A, B, X and Y are always picked one at a time, with nothing to turn on first. The whole diamond is still
++    // offered as "ABXY", but only the open centre between the four keys selects it, so it can be moved or resized
++    // as one piece while each key stays directly editable on its own.
 +    int best = -1; CGFloat bestRatio = 1;
 +    for (int c = 0; c < DM_PAD_EDIT_N; c++) {
 +        if (![self padEditShown:c]) continue;
-+        if (c == DM_PAD_EDIT_FACE && [self padEditState].splitABXY) continue;   // the diamond is edited key by key
-+        if (c >= DM_PAD_EDIT_A && c <= DM_PAD_EDIT_Y && ![self padEditState].splitABXY) continue;
++        if (c == DM_PAD_EDIT_FACE) continue;   // handled below: the diamond is grabbed by its centre only
 +        CGPoint ctr = [self padEditCenterOf:c];
 +        CGFloat r = [self padEditRadiusOf:c];
 +        CGFloat d = hypot(p.x - ctr.x, p.y - ctr.y);
 +        CGFloat ratio = d / fmax(r * 1.25, 22);
 +        if (ratio <= bestRatio) { bestRatio = ratio; best = c; }
++    }
++    if ([self padEditShown:DM_PAD_EDIT_FACE]) {   // the empty middle of the diamond moves all four keys together
++        CGPoint ctr = [self padEditCenterOf:DM_PAD_EDIT_FACE];
++        CGFloat reach = [self padEditRadiusOf:DM_PAD_EDIT_FACE];          // gap + one key radius
++        CGFloat hole = reach - 2 * [self padEditRadiusOf:DM_PAD_EDIT_A];  // the open middle the four keys leave
++        CGFloat d = hypot(p.x - ctr.x, p.y - ctr.y);
++        if (hole > 8 && d <= hole) { best = DM_PAD_EDIT_FACE; bestRatio = d / fmax(hole, 1); }
 +    }
 +    if (best < 0) {   // nothing hit: the nearest control within a wider reach, so a small button stays easy to pick
 +        CGFloat nearest = 60;
