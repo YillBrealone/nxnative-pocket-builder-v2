@@ -1,5 +1,5 @@
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 759667f..f5eb4d9 100644
+index 7c82bc0..cf126ad 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -36,9 +36,11 @@
@@ -15,15 +15,6 @@ index 759667f..f5eb4d9 100644
  
  static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
  static BOOL g_input_active = YES;
-@@ -168,7 +170,7 @@ static const CGFloat
-     K_FACE_X = 81, K_PAD_Y = 82,                    // diamond centre from the outer edge; diamond and stick centre from the bottom (B's lower edge about 5 above it)
-     K_FACE_GAP = 50, K_FACE_R = 27,                 // diamond: key distance from the centre, key radius
-     K_PILL_DX = 52, K_PILL_Y = 22, K_PILL_W = 50, K_PILL_H = 28,   // − / +: centre from the screen's midline (the middle goes to the layout button) and from the top, size
--    K_SWAP_R = 15,                                  // layout button: top centre, level with − / +
-+    K_SWAP_R = 15,                                  // the Settings gear's base radius, top centre, level with − / +
-     K_STICK_X = 81, K_STICK_R = 77, K_KNOB_R = 30,  // left stick: mirrors the diamond, the ring as large as the whole diamond (key distance + key radius), the knob a little larger than a diamond key
-     K_STICK_GRAB = 1.4,                             // how near the ring centre a touch-down grabs a stick (times the ring radius)
-     K_FULL = 0.8,                                   // full tilt at this fraction of the ring radius (the knob still travels to the ring edge)
 @@ -201,6 +203,43 @@ static BOOL pad_keep_touch(void) { return pad_env_on("DM_PAD_KEEP_TOUCH"); }
  @interface DmGamepad : UIView
  - (void)mouseMotionX:(float)dx y:(float)dy raw:(BOOL)raw;
