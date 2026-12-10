@@ -218,10 +218,12 @@ def check_classic_engine_pin(manifest: dict, errors: list[str]) -> None:
             f"manifests/engines.json: track 'compat' classic_engine_pin was read at {recorded[:12]}, "
             f"but the workflow now checks out {branch_pin[:12]}; re-read CLASSIC and update the manifest"
         )
-    # Read CLASSIC from the pinned branch itself when the network allows it. Offline (or rate-limited)
-    # the check is skipped rather than failed: preflight must still run in a bare sandbox.
+    # Read CLASSIC from the pinned branch itself. In CI (PREFLIGHT_REQUIRE_NETWORK=1) a failure to reach
+    # GitHub is an error, so a broken guard cannot pass silently; locally it is skipped, because preflight
+    # must still run in a bare sandbox and developers are not always online.
     if os.environ.get("PREFLIGHT_OFFLINE") == "1":
         return
+    strict = os.environ.get("PREFLIGHT_REQUIRE_NETWORK") == "1"
     import base64
     import urllib.request
     # api.github.com, not raw.githubusercontent.com: the API host is reachable from the same
@@ -235,8 +237,12 @@ def check_classic_engine_pin(manifest: dict, errors: list[str]) -> None:
         with urllib.request.urlopen(req, timeout=20) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
         source = base64.b64decode(payload["content"]).decode("utf-8", "replace")
-    except Exception as exc:  # noqa: BLE001 - any network failure just skips the live check
-        print(f"  (compat classic pin: live check skipped: {exc.__class__.__name__})", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - see above: fatal in CI, skipped locally
+        message = f"compat classic pin: could not read CLASSIC from {branch_pin[:12]} ({exc.__class__.__name__}: {exc})"
+        if strict:
+            errors.append(message)
+        else:
+            print(f"  ({message}; skipped)", file=sys.stderr)
         return
     found = CLASSIC_DECL_RE.search(source)
     if not found:

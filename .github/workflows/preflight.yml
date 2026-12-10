@@ -26,6 +26,10 @@ jobs:
           python-version: "3.12"
 
       - name: Run L0 preflight checks
+        env:
+          # The compat track builds the CLASSIC revision inside the pinned branch, not the branch tip.
+          # The check that the manifest's pin matches it needs GitHub; in CI that fetch must succeed.
+          PREFLIGHT_REQUIRE_NETWORK: "1"
         run: python3 tools/preflight.py
 
       - name: Verify tracker CLI self-test (no-diff on current pin)
