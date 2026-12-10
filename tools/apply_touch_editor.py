@@ -328,6 +328,24 @@ def verify_classic_host(engine_dir: Path) -> None:
     for button_title in ('@"Hide"',):
         if button_title not in editor:
             raise RuntimeError(f"{sources}/DmPadEditor.h: the collapse button title {button_title} is gone")
+    # The Classic door is the gear between - and +, as on the other engines.
+    for marker in ('gearshape.fill', 'padGearCenter'):
+        if marker not in text:
+            raise RuntimeError(f"{host}: the Settings gear ({marker}) is missing; the pad has no way into its settings")
+    # A UIButton subview on the pad would eat the game's touches unless the host filters them.
+    if 'hitTest:' not in text:
+        raise RuntimeError(f"{host}: the gear needs -hitTest:withEvent: so it only takes touches in its own circle")
+    # The sheet's panel takes its height from its body. A scroll view with no intrinsic height collapsed it to a
+    # thin bar once; keep the panel anchored to its content and free of a nested scroll view.
+    sheet = (sources / "DmPadSettings.h").read_text(encoding="utf-8", errors="replace")
+    if "UIScrollView" in sheet:
+        raise RuntimeError(f"{sources}/DmPadSettings.h: a scroll view with no height collapses the panel; size it from its body")
+    for anchor in ("body.topAnchor constraintEqualToAnchor:_panel.topAnchor",
+                   "body.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor"):
+        if anchor not in sheet:
+            raise RuntimeError(f"{sources}/DmPadSettings.h: the panel must be pinned to its body ({anchor} missing)")
+    if "UIModalPresentationOverFullScreen" not in sheet:
+        raise RuntimeError(f"{sources}/DmPadSettings.h: the sheet must not take the game's window")
 
 
 def _verify_tests(engine_dir: Path) -> None:
