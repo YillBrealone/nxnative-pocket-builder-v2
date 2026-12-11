@@ -144,7 +144,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: LNPANDY/NX2Apple
-          ref: ac663b465aa9799ba47e27d9771c91c4883b9aef
+          ref: 1e09b00a8f1f3e5d682e341be52c19348c4b8f2b
           path: engine-src
           persist-credentials: false
 

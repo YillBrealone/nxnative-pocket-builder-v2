@@ -1,13 +1,13 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-09",
+  "updated_at": "2026-12-11",
   "tracks": {
     "nx2apple": {
       "label": "NX2Apple Patched (iPhone 15 Pro / M1+ Metal 4)",
       "repository": "LNPANDY/NX2Apple",
       "branch": "main",
       "workflow_pins": {
-        "nx2apple": "ac663b465aa9799ba47e27d9771c91c4883b9aef"
+        "nx2apple": "1e09b00a8f1f3e5d682e341be52c19348c4b8f2b"
       },
       "upstream_nxnative_pin": {
         "nx2apple": "12809b7d0fa15027d4243ce8fa81b5f035e37096"
