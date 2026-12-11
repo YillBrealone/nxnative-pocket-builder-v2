@@ -32,6 +32,15 @@ jobs:
           PREFLIGHT_REQUIRE_NETWORK: "1"
         run: python3 tools/preflight.py
 
+      - name: Check every track's patches still apply
+        # The gap this closes: a patch that stops applying is invisible, because it is only exercised
+        # on a build runner, after a fresh engine sync, and only when the build sets controls_editor.
+        # NX2Apple and standard both replaced the dm_pad_layout_* API on 2026-12-07/08 and the editor
+        # silently stopped applying. This fetches each pinned engine and checks the patches for real.
+        # It costs a few minutes, so it does not block; it reports.
+        continue-on-error: true
+        run: python3 tools/check_patches.py check-patches
+
       - name: Verify tracker CLI self-test (no-diff on current pin)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

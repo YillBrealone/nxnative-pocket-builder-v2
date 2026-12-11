@@ -353,13 +353,24 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
     before = {rel: brace_delta(engine_dir / rel) for rel in step.markers if (engine_dir / rel).is_file()}
 
     check = _run(["git", "apply", "--check", str(step.patch)], engine_dir)
+    if check_only:
+        # A plain `git apply --check` is the exact test. It used to be skipped for a tree that is a
+        # git checkout, because `--3way` can still resolve a drifted patch there, but that made
+        # `--check` answer "passed" for a patch that does not apply at all -- which is exactly the
+        # state NX2Apple's editor was in after upstream replaced dm_pad_layout_*. So: exact check
+        # first, and a `--3way` check only as the fallback a real apply would use.
+        if check.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--check).")
+            return False
+        three = _run(["git", "apply", "--3way", "--check", str(step.patch)], engine_dir) if _in_git_work_tree(engine_dir) else check
+        if three.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--3way).")
+            return False
+        detail = (three.stderr or three.stdout or check.stderr or check.stdout).strip()
+        raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
     if check.returncode != 0 and not _in_git_work_tree(engine_dir):
         detail = (check.stderr or check.stdout).strip()
         raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
-    if check_only:
-        if check.returncode == 0 or _in_git_work_tree(engine_dir):
-            print(f"  {step.patch.name}: check passed (--check).")
-            return False
     _apply_exact_or_three_way(engine_dir, step.patch)
 
     for rel, marker in step.markers.items():
