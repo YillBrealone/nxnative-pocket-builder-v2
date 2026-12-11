@@ -65,9 +65,9 @@
         "default": true,
         "notes": "iOS 16.1/17.0 Metal 3 renderer compiles DmGamepad_legacy.inc, iOS 26 Metal 4 compiles DmGamepad.m, and the Classic 2D export carries its own DmGamepad.m: each host ships its own patch over the shared DmPadEditor.h + DmPadEditorRuntime.inc."
       },
-      "classic_engine_pin": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14",
+      "classic_engine_pin": "4bb2f47f9a2994b3cef1e0187f089504378c6b41",
       "classic_engine_pin_source_pin": "4bb2f47f9a2994b3cef1e0187f089504378c6b41",
-      "classic_engine_pin_note": "exported by scripts/build_tonton_ios.py CLASSIC; unchanged by this pin bump"
+      "classic_engine_pin_note": "The iOS 16/17 build exports this commit, so it was frozen at b5ac83de (2026-11-07) and missed every newer engine fix. Moved to the track pin 4bb2f47f; the export overlay was reduced to the packaging hook because the pin now carries the D16 depth-clear, array image-atomic, env-aware deployment target and NUP support that used to be overlaid."
     }
   }
 }

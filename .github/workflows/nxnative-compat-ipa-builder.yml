@@ -166,7 +166,8 @@ jobs:
           else
             python "$PB_ROOT/tools/ci_helpers.py" export-classic-compat \
               --repo-dir "$PWD/compat-repo" \
-              --out-dir "$RUNNER_TEMP/tonton-classic-cache"
+              --out-dir "$RUNNER_TEMP/tonton-classic-cache" \
+              --classic-pin 4bb2f47f9a2994b3cef1e0187f089504378c6b41
             CLASSIC_DIR="$(find "$RUNNER_TEMP/tonton-classic-cache" -maxdepth 1 -type d -name 'classic-*' -print -quit)"
             ln -s "$CLASSIC_DIR" "$PWD/engine-src"
             echo "SELECTED_RENDERER=legacy" >> "$GITHUB_ENV"
