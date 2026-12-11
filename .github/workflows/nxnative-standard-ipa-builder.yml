@@ -139,7 +139,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: seedds/nxnative
-          ref: d70a4b723c051c527ec66aaf9e5e4cc99d28067d
+          ref: e8d2567d3dd701c332b00a2ec93dfd542aecb2df
           path: engine-src
           persist-credentials: false
 
