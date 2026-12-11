@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-09",
+  "updated_at": "2026-12-06",
   "tracks": {
     "nx2apple": {
       "label": "NX2Apple Patched (iPhone 15 Pro / M1+ Metal 4)",
@@ -42,7 +42,7 @@
       "repository": "widmonstertony/nxnative",
       "branch": "ios16-ios17-compat",
       "workflow_pins": {
-        "compat": "117bfe2bc5e858e1d6d9f899b84b7600577c565d"
+        "compat": "4bb2f47f9a2994b3cef1e0187f089504378c6b41"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
       "notes": "Older-device compatibility engine supporting iOS/iPadOS 16.1 & 17.0 Classic Metal 3 + BC fallback (A12Z / M1 / M2 / iPhone 15 or older) and iOS 26 Metal 4.",
@@ -66,7 +66,8 @@
         "notes": "iOS 16.1/17.0 Metal 3 renderer compiles DmGamepad_legacy.inc, iOS 26 Metal 4 compiles DmGamepad.m, and the Classic 2D export carries its own DmGamepad.m: each host ships its own patch over the shared DmPadEditor.h + DmPadEditorRuntime.inc."
       },
       "classic_engine_pin": "b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14",
-      "classic_engine_pin_source_pin": "117bfe2bc5e858e1d6d9f899b84b7600577c565d"
+      "classic_engine_pin_source_pin": "4bb2f47f9a2994b3cef1e0187f089504378c6b41",
+      "classic_engine_pin_note": "exported by scripts/build_tonton_ios.py CLASSIC; unchanged by this pin bump"
     }
   }
 }

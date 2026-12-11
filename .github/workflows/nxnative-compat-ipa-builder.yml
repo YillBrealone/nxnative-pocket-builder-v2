@@ -131,7 +131,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: widmonstertony/nxnative
-          ref: 117bfe2bc5e858e1d6d9f899b84b7600577c565d
+          ref: 4bb2f47f9a2994b3cef1e0187f089504378c6b41
           path: compat-repo
           persist-credentials: false
 
@@ -179,6 +179,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The iOS 26 (metal4) patch set is not yet rebased onto the 2026-12-11 engine pin, which
+          # rewrote GameMenu.swift and replaced dm_pad_layout* with dm_pad_custom_*. Fail loudly rather
+          # than silently shipping a build with no layout editor. The iOS 16/17 Classic path (the A12Z
+          # build) rebases cleanly and is unaffected.
+          if [[ "$SELECTED_RENDERER" == "metal4" ]]; then
+            echo "::error::The Touch Controls Layout Editor has no rebased patch for the iOS 26 renderer (pin 4bb2f47f). Rebase compat-modern.patch before enabling controls_editor with minimum_ios=26.0."
+            exit 1
+          fi
           python pb-v2/tools/apply_touch_editor.py --engine-dir engine-src --variant auto
 
       - name: Prepare Python download cache key
