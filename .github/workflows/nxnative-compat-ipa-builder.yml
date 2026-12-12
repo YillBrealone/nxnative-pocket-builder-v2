@@ -472,6 +472,13 @@ jobs:
                     CHOSEN+=("$lf"); (( ${#CHOSEN[@]} >= 3 )) && break
                   done
                   for lf in "${CHOSEN[@]}"; do
+                    if [[ "$(basename "$lf")" == dmsh_build.log ]]; then
+                      # The compiler's own error lines are the diagnosis (source:line: error: ...); the
+                      # reason lines below only summarize them ("2 errors generated").
+                      { grep -a 'error:' "$lf" 2>/dev/null || true; } | head -n 3 | tr -d '\r' | cut -c1-360 | while IFS= read -r eline; do
+                        echo "::error::dmsh_compile: ${eline}"
+                      done
+                    fi
                     reason="$({ grep -a -E '\[RED\]|rror|assert|mismatch|Traceback|No such' "$lf" 2>/dev/null || true; } | tail -n 2 | tr -d '\r' | cut -c1-260 | paste -sd' | ' -)"
                     if [[ -n "$reason" ]]; then echo "::error::$(basename "$lf"): ${reason}"; fi
                   done
