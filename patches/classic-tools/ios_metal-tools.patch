@@ -1,7 +1,11 @@
 --- a/dm/ios/tools/ios_metal.py
 +++ b/dm/ios/tools/ios_metal.py
-@@ -20,6 +20,31 @@
- RECORD = ' '.join(METAL) + f' ({METAL4_FLAG} for a source using vertex_value); ' + ' '.join(METALLIB) + '; legacy-image-atomic-buffer-v1'
+@@ -17,14 +17,44 @@ METALLIB = ['xcrun', '-sdk', 'iphoneos', 'metallib']
+ METAL4, METAL4_FLAG = b'vertex_value<', '-std=metal4.0'
+ DEVICE_FENCE = 'memory_order_seq_cst, thread_scope_device'
+ MODERN = ['-mios-version-min=26.0' if option == IOS_MIN_FLAG else option for option in METAL] + [METAL4_FLAG]
+-RECORD = ' '.join(METAL) + f' ({METAL4_FLAG} for a source using vertex_value); ' + ' '.join(METALLIB) + '; legacy-image-atomic-buffer-v1'
++RECORD = ' '.join(METAL) + f' ({METAL4_FLAG} for a source using vertex_value or a memory fence); ' + ' '.join(METALLIB) + '; legacy-image-atomic-buffer-v1'
  if os.environ.get('DM_IOS_DEPLOYMENT_TARGET') == '26.0':
      RECORD += '; device-scope sequential fences: ' + ' '.join(MODERN)
 +_tools = {}   # resolved once: the SDK path does not change during a build
@@ -32,3 +36,22 @@
  DEPTH = ['-fbracket-depth=1024']
  
  def compile(msl, air, lib):
+     with open(msl) as f: source = f.read()
+     v4 = METAL4.decode() in source
++    # A fence's scope vocabulary (thread_scope_simdgroup / memory_order_seq_cst: NVN MEMBAR's
++    # DEVICE_FENCE, dmsh_rewrite.tg_fence, dmsh_meshstage's spill fences) is MSL 4.0's, and
++    # METAL4_FLAG is this module's std flag: the compile keeps the requested deployment baseline,
++    # as a vertex_value source does.
++    fence = 'thread_scope_' in source or 'memory_order_seq_cst' in source
+     modern_fence = DEVICE_FENCE in source and os.environ.get('DM_IOS_DEPLOYMENT_TARGET') == '26.0'
+     lowered = None
+     try:
+@@ -32,7 +62,7 @@ def compile(msl, air, lib):
+             text, _ = dmsh_legacy_atomic.lower(source)
+             lowered = air + '.legacy.metal'
+             with open(lowered, 'w') as f: f.write(text)
+-        flags = MODERN if modern_fence else METAL + ([METAL4_FLAG] if v4 else [])
++        flags = MODERN if modern_fence else METAL + ([METAL4_FLAG] if v4 or fence else [])
+         dmsh_pch.compile(flags + DEPTH, lowered or msl, air)
+         subprocess.run([*METALLIB, air, '-o', lib], check=True)
+     finally:
