@@ -1,0 +1,34 @@
+--- a/dm/ios/tools/ios_metal.py
++++ b/dm/ios/tools/ios_metal.py
+@@ -20,6 +20,31 @@
+ RECORD = ' '.join(METAL) + f' ({METAL4_FLAG} for a source using vertex_value); ' + ' '.join(METALLIB) + '; legacy-image-atomic-buffer-v1'
+ if os.environ.get('DM_IOS_DEPLOYMENT_TARGET') == '26.0':
+     RECORD += '; device-scope sequential fences: ' + ' '.join(MODERN)
++_tools = {}   # resolved once: the SDK path does not change during a build
++
++def tools():
++    """METAL and METALLIB with the toolchain resolved to paths.
++
++    `xcrun -sdk iphoneos metal` re-resolves the SDK on every one of the thousands of compiles a build
++    does; asking the SDK for its path once and calling the tool with an explicit -isysroot is faster
++    and exactly reproducible. If --show-sdk-path answers nothing, fall back to the xcrun form rather
++    than run a bare `metal` with no sysroot, which would compile against the host SDK. The flags stay
++    METAL's own, so the record and the compile cannot drift apart. Cached in _tools.
++    """
++    global _tools
++    if _tools:
++        return _tools['metal'], _tools['metallib']
++    def out(*args):
++        return subprocess.run(['xcrun', '-sdk', 'iphoneos', *args], check=True,
++                              capture_output=True, text=True).stdout.strip()
++    metal, mlib, sdk = out('-f', 'metal'), out('-f', 'metallib'), out('--show-sdk-path')
++    if not metal or not mlib or not sdk:
++        _tools.update(metal=METAL, metallib=METALLIB)
++        return METAL, METALLIB
++    flags = METAL[METAL.index('metal') + 1:]
++    _tools.update(metal=[metal, '-isysroot', sdk, *flags], metallib=[mlib])
++    return _tools['metal'], _tools['metallib']
++
+ DEPTH = ['-fbracket-depth=1024']
+ 
+ def compile(msl, air, lib):

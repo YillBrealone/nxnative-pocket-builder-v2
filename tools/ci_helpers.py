@@ -709,6 +709,92 @@ def cmd_redact_logs(_: argparse.Namespace) -> None:
     print(f"Prepared {count} redacted diagnostic log file(s).")
 
 
+# nacp is backfilled too: the classic commit's copy predates NACP_AOC_BASE, which the backported
+# pack_nup.py reads at import time. The pin's nacp is a superset (name/version/languages are all
+# still there), so the classic pipeline's own callers are unaffected.
+CLASSIC_MODULE_BACKFILL = ("npdm", "decomp", "nacp")
+
+
+def _export_with_overlay(build_tonton_ios, cache: Path, repo_dir: Path, classic_sha: str,
+                         overlay_version: int, overlay) -> Path:
+    """Run the branch's transactional export around our overlay.
+
+    Mirrors classic_engine()'s contract: a lock, a stamp that identifies an engine already built from
+    this commit, never reusing a half-written directory, and an atomic rename at the end. Only the
+    overlay body differs.
+    """
+    import fcntl
+    import tempfile
+
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / f"classic-{classic_sha[:12]}-v{overlay_version}"
+    with (cache / ".classic.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        stamp = target / ".tonton-engine.json"
+        if stamp.is_file():
+            saved = json.loads(stamp.read_text())
+            if saved.get("commit") != classic_sha or any(
+                hashlib.sha256((target / path).read_bytes()).hexdigest() != digest
+                for path, digest in saved["overlays"].items()
+            ):
+                raise ValueError(f"Compatibility engine was modified: {target}; choose a new cache directory")
+            return target
+        if target.exists():
+            raise ValueError(f"Incomplete engine directory: {target}; choose a new cache directory")
+        with tempfile.TemporaryDirectory(prefix=".classic-", dir=cache) as tmp:
+            root = Path(tmp)
+            archive = root / "engine.tar"
+            with archive.open("wb") as output:
+                subprocess.run(["git", "-C", str(repo_dir), "archive", classic_sha], stdout=output, check=True)
+            with tarfile.open(archive) as tar:
+                tar.extractall(root / "engine", filter="data")
+            archive.unlink()
+            engine = root / "engine"
+            overlay(engine, repo_dir, classic_sha, overlay_version)
+            engine.rename(target)
+    return target
+
+
+def backfill_classic_modules(repo_dir: Path, engine_dir: Path) -> list[str]:
+    """Copy the support modules the classic export's backported pack_nup.py expects.
+
+    build_tonton_ios.classic_engine() backports scripts/pack_nup.py from the *source* pin into
+    the classic tree, but that file imports npdm, decomp and nacp from dm/tools, and the classic
+    commit predates those modules. Without them `import pack_nup` raises ModuleNotFoundError and
+    the build dies in its first second, before xcodebuild. Copying them in is enough: on the
+    classic tree npdm/nacp are leaf readers and decomp only falls back to compression.zstd when
+    the import fails, exactly as at the source pin.
+    """
+    copied: list[str] = []
+    for name in CLASSIC_MODULE_BACKFILL:
+        src = repo_dir / "dm" / "tools" / f"{name}.py"
+        dst = engine_dir / "dm" / "tools" / f"{name}.py"
+        if not src.is_file():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        copied.append(name)
+    return copied
+
+
+def verify_classic_imports(engine_dir: Path) -> None:
+    """Fail the export, not the build, when the classic tree cannot import its own pipeline."""
+    probe = (
+        "import sys\n"
+        "sys.path.insert(0, 'scripts')\n"
+        "sys.path.insert(0, 'dm/tools')\n"
+        "import pack_nup\n"
+        "print('classic pipeline imports OK')\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], cwd=engine_dir, capture_output=True, text=True)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        raise RuntimeError(
+            "The classic engine tree cannot import scripts/pack_nup.py, so every build would "
+            "fail before xcodebuild: " + (detail[-1] if detail else "no output")
+        )
+
+
 def cmd_export_classic_compat(args: argparse.Namespace) -> None:
     """Export widmonstertony/nxnative's classic iOS 16/17 tree into args.out_dir."""
     repo_dir = args.repo_dir.resolve()
@@ -724,6 +810,30 @@ def cmd_export_classic_compat(args: argparse.Namespace) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", classic_sha):
         raise RuntimeError("Could not determine CLASSIC commit SHA from scripts/build_tonton_ios.py")
 
+    # The branch's CLASSIC is what the export would use; we decide it instead. The branch froze it at
+    # b5ac83de (2026-11-07), so the iOS 16/17 build never received a fix after that date, while bumping
+    # the track pin looked like it should. The manifest names the revision we actually build, and
+    # preflight fails if the two disagree, so this is the single place the choice is made.
+    override = str(getattr(args, "classic_pin", "") or "").strip()
+    if override:
+        if not re.fullmatch(r"[0-9a-f]{40}", override):
+            raise RuntimeError(f"--classic-pin must be a 40-char lowercase hex SHA, got {override!r}")
+        if override != classic_sha:
+            print(f"Overriding the branch's CLASSIC {classic_sha[:12]} with {override[:12]}")
+            classic_sha = override
+            # classic_engine() names its output from CLASSIC and archives that commit, so the module's
+            # global has to move too, not just the local the message prints.
+            build_tonton_ios.CLASSIC = override
+            # The branch's overlay is a pile of exact-text edits written against b5ac83de and it stops at
+            # the first edit that no longer matches. Swap in the overlay for the pin we asked for.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from classic_pin_overlay import classic_engine_overlay, OverlayError
+
+            def _classic_engine(cache, _ses=classic_sha, _ov=getattr(build_tonton_ios, "OVERLAY_VERSION", 1)):
+                return _export_with_overlay(build_tonton_ios, cache, repo_dir, _ses, _ov, classic_engine_overlay)
+
+            build_tonton_ios.classic_engine = _classic_engine
+
     # Fetch CLASSIC commit on demand if the checkout was shallow.
     chk = subprocess.run(["git", "-C", str(repo_dir), "cat-file", "-e", f"{classic_sha}^{{commit}}"], capture_output=True)
     if chk.returncode != 0:
@@ -738,6 +848,10 @@ def cmd_export_classic_compat(args: argparse.Namespace) -> None:
         tarfile.TarFile.extractall = _compat_extractall  # type: ignore
 
     exported = build_tonton_ios.classic_engine(out_dir)
+    backfilled = backfill_classic_modules(repo_dir, exported)
+    if backfilled:
+        print(f"Backfilled classic support modules from the pin: {', '.join(backfilled)}")
+    verify_classic_imports(exported)
     append_env("COMPAT_CLASSIC_DIR", str(exported.resolve()))
     append_env("COMPAT_CLASSIC_REV", classic_sha)
     print(f"Exported coherent classic iOS 16/17 engine ({classic_sha[:12]}) to {exported}")
@@ -810,6 +924,7 @@ def main(argv: list[str] | None = None) -> int:
     p_exp = sub.add_parser("export-classic-compat")
     p_exp.add_argument("--repo-dir", type=Path, default=Path.cwd())
     p_exp.add_argument("--out-dir", type=Path, required=True)
+    p_exp.add_argument("--classic-pin", default="", help="the CLASSIC revision to export instead of the branch's own")
     p_exp.set_defaults(func=cmd_export_classic_compat)
 
     args = parser.parse_args(argv)

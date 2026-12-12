@@ -38,6 +38,10 @@ COMPAT_MODERN = COMPAT_PATCH_DIR / "compat-modern.patch"
 COMPAT_CLASSIC = COMPAT_PATCH_DIR / "compat-classic.patch"
 COMPAT_CLASSIC_MENU = COMPAT_PATCH_DIR / "compat-classic-menu.patch"
 COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
+# The same editor host, rebased onto the classic export of the 4bb2f47f pin. The pin's
+# DmGamepad_legacy.inc drifted two lines around the panel declaration, so the old patch only
+# landed with fuzz; this one is regenerated against the pin and applies strictly.
+COMPAT_PIN_LEGACY_INC = COMPAT_PATCH_DIR / "compat-pin-legacy-inc.patch"
 
 # Files the Classic edition ships whole (no anchors to patch): the in-game Settings sheet and the small env.txt
 # writer it shares with the pad. They are copied, so a future edit never depends on matching a patch context.
@@ -55,6 +59,85 @@ NX2APPLE_MARKERS = {
     "dm/ios/Sources/DmGameMenu.h": "dm_pad_edit_offered",
     "dm/ios/Sources/GameMenu.swift": "Edit Touch Layout",
 }
+
+# The classic export moved from b5ac83de to 4bb2f47f, and that tree ships its own in-game menu:
+# GameMenu.swift, DmGameMenu.h and the dm_pad_custom_* / dm_pad_tap_* API. Copying our classic
+# menu over it would discard upstream's work (Take Screenshot, Touch controls, PrewarmUpload, the
+# settings sliders), and it would not compile either, because our copy calls dm_pad_layout_* and the
+# pad editor C functions that upstream's DmGamepad does not have under those names.
+#
+# So on that tree we graft instead of replace: add the "Edit Touch Layout" row that our editor
+# needs, and leave everything else upstream's. The row is inserted right after the Controls
+# section's rows, which is where our own menu put it.
+GRAFT_ROW_ANCHOR = """    if !placed && !controls.isEmpty { items.insert(UIMenu(options: .displayInline, children: controls), at: 0) }
+"""
+GRAFT_ROW_ADDITION = """    // Pocket Builder: open the Touch Controls Layout Editor (DmPadEditorRuntime.inc) from this menu.
+    if dm_pad_edit_offered() {
+        let editLayout = UIAction(title: "Edit Touch Layout") { _ in dm_pad_edit_begin() }
+        let row = UIMenu(options: .displayInline, children: [editLayout])
+        items.insert(row, at: min(1, items.count))
+    }
+"""
+
+
+# The row calls two C functions the classic host used to get from compat-classic.patch (which edited the
+# b5ac83de DmGamepad.m and does not apply to the pin's DmGamepad_legacy.inc). Define them beside the
+# layout API the pin already exports, so GameMenu.swift and the bridging header see them.
+EDIT_API_ANCHOR = """void dm_pad_layout_set(int layout) { if (dm_pad_layout_offered(layout)) [g_view setPadLayout:layout]; }
+"""
+EDIT_API_ADDITION = """
+// Pocket Builder: the in-game menu's "Edit Touch Layout" row (GameMenu.swift, grafted above) opens the editor
+// from here. Offered when the pad is on screen and not in Tap, where the editor has nothing to draw.
+bool dm_pad_edit_offered(void) { return g_view != nil && [g_view padLayout] != 2; }
+void dm_pad_edit_begin(void) { [g_view padEditBeginUI]; }
+"""
+
+BRIDGE_ANCHOR = """#import "DmGameMenu.h"
+"""
+BRIDGE_ADDITION = """#import "DmGameMenu.h"
+// Pocket Builder: the Touch Controls Layout Editor's entry points (DmGamepad_legacy.inc), called by the
+// grafted "Edit Touch Layout" row in GameMenu.swift.
+bool dm_pad_edit_offered(void);
+void dm_pad_edit_begin(void);
+"""
+
+
+def bridge_editor_api(engine_dir: Path) -> list[str]:
+    """Export the editor entry points from the classic host and let Swift see them."""
+    done: list[str] = []
+    inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
+    if inc.is_file():
+        text = inc.read_text(encoding="utf-8")
+        if "dm_pad_edit_begin" not in text:
+            if text.count(EDIT_API_ANCHOR) != 1:
+                raise RuntimeError(f"pad layout API moved in {inc}: cannot place the editor entry points")
+            inc.write_text(text.replace(EDIT_API_ANCHOR, EDIT_API_ANCHOR + EDIT_API_ADDITION), encoding="utf-8")
+            done.append("DmGamepad_legacy.inc")
+    header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
+    if header.is_file():
+        text = header.read_text(encoding="utf-8")
+        if "dm_pad_edit_begin" not in text:
+            if text.count(BRIDGE_ANCHOR) != 1:
+                raise RuntimeError(f"bridging header anchor moved in {header}")
+            header.write_text(text.replace(BRIDGE_ANCHOR, BRIDGE_ADDITION), encoding="utf-8")
+            done.append("DmIOS-Bridging-Header.h")
+    return done
+
+
+def graft_editor_row(engine_dir: Path) -> bool:
+    """Add our "Edit Touch Layout" row to the pin's own GameMenu.swift. True when it is there."""
+    menu = engine_dir / COMPAT_SOURCES / "GameMenu.swift"
+    if not menu.is_file():
+        return False
+    text = menu.read_text(encoding="utf-8")
+    if "Edit Touch Layout" in text:
+        return True
+    if text.count(GRAFT_ROW_ANCHOR) != 1:
+        return False
+    menu.write_text(text.replace(GRAFT_ROW_ANCHOR, GRAFT_ROW_ANCHOR + GRAFT_ROW_ADDITION), encoding="utf-8")
+    return True
+
+
 
 # Kept for callers that imported the old single-variant names.
 REQUIRED_MARKERS = NX2APPLE_MARKERS
@@ -111,6 +194,11 @@ LEGACY_INC_STEP = Step(
     {f"{COMPAT_SOURCES}/DmGamepad_legacy.inc": "DmPadEditorRuntime.inc"},
     requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
 )
+PIN_LEGACY_INC_STEP = Step(
+    COMPAT_PIN_LEGACY_INC,
+    {f"{COMPAT_SOURCES}/DmGamepad_legacy.inc": "DmPadEditorRuntime.inc"},
+    requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
+)
 
 # The in-game menu's C side, applied after the editor: GameMenu.swift's callers (the pad's layout, the live
 # settings, Quit) and the bridging header that lets Swift see them.
@@ -134,6 +222,10 @@ VARIANTS: dict[str, tuple[Step, ...]] = {
     "compat-modern": (SHARED_STEP, MODERN_STEP),
     "compat-classic": (SHARED_STEP, CLASSIC_STEP, CLASSIC_MENU_STEP),
     "compat-legacy-inc": (SHARED_STEP, LEGACY_INC_STEP),
+    # The engine pin from 4bb2f47f on: one tree that ships upstream's own in-game menu and both pad
+    # hosts (DmGamepad.m for Metal 4, DmGamepad_legacy.inc for Metal 3). Our editor lands on the legacy
+    # host and its row is grafted into upstream's menu, which is kept as it is.
+    "compat-pin": (SHARED_STEP, PIN_LEGACY_INC_STEP),
 }
 
 
@@ -182,6 +274,10 @@ def detect_variant(engine_dir: Path) -> str:
     text = gamepad.read_text(encoding="utf-8", errors="replace")
     modern_renderer_switch = "DM_NVN_MODERN_RENDERER" in text
     if (src / "DmGamepad_legacy.inc").is_file() and modern_renderer_switch:
+        # The pin's own classic export ships its in-game menu (GameMenu.swift + DmGameMenu.h) and the
+        # dm_pad_custom_* API. There our editor must graft into that menu, not replace it.
+        if (src / "GameMenu.swift").is_file() and "dm_pad_custom_offered" in (src / "DmGameMenu.h").read_text(encoding="utf-8", errors="replace"):
+            return "compat-pin"
         return "compat"          # one tree, both hosts: Metal 4 in DmGamepad.m, Metal 3 in the .inc
     if modern_renderer_switch:
         return "compat-modern"
@@ -257,13 +353,24 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
     before = {rel: brace_delta(engine_dir / rel) for rel in step.markers if (engine_dir / rel).is_file()}
 
     check = _run(["git", "apply", "--check", str(step.patch)], engine_dir)
+    if check_only:
+        # A plain `git apply --check` is the exact test. It used to be skipped for a tree that is a
+        # git checkout, because `--3way` can still resolve a drifted patch there, but that made
+        # `--check` answer "passed" for a patch that does not apply at all -- which is exactly the
+        # state NX2Apple's editor was in after upstream replaced dm_pad_layout_*. So: exact check
+        # first, and a `--3way` check only as the fallback a real apply would use.
+        if check.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--check).")
+            return False
+        three = _run(["git", "apply", "--3way", "--check", str(step.patch)], engine_dir) if _in_git_work_tree(engine_dir) else check
+        if three.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--3way).")
+            return False
+        detail = (three.stderr or three.stdout or check.stderr or check.stdout).strip()
+        raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
     if check.returncode != 0 and not _in_git_work_tree(engine_dir):
         detail = (check.stderr or check.stdout).strip()
         raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
-    if check_only:
-        if check.returncode == 0 or _in_git_work_tree(engine_dir):
-            print(f"  {step.patch.name}: check passed (--check).")
-            return False
     _apply_exact_or_three_way(engine_dir, step.patch)
 
     for rel, marker in step.markers.items():
@@ -274,6 +381,24 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
         verify_brace_delta(target, before.get(rel, 0))
     print(f"  {step.patch.name}: applied.")
     return True
+
+
+def _apply_pin_grafts(engine_dir: Path) -> None:
+    """Put the editor's row into the pin's own menu and export its entry points (variant compat-pin)."""
+    if not graft_editor_row(engine_dir):
+        raise RuntimeError(
+            "Could not graft the 'Edit Touch Layout' row into the pin's GameMenu.swift: "
+            "the controls anchor moved. Update GRAFT_ROW_ANCHOR in tools/apply_touch_editor.py."
+        )
+    bridged = bridge_editor_api(engine_dir)
+    # An empty list on a second pass means they are already there, which is the idempotent case.
+    inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
+    header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
+    for path in (inc, header):
+        if path.is_file() and "dm_pad_edit_begin" not in path.read_text(encoding="utf-8", errors="replace"):
+            raise RuntimeError(f"Could not export the editor entry points into {path.name}.")
+    where = ", ".join(bridged) if bridged else "already exported"
+    print(f"  grafted the 'Edit Touch Layout' row into GameMenu.swift; entry points: {where}.")
 
 
 def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bool = False, variant: str = "auto") -> None:
@@ -297,6 +422,8 @@ def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bo
     elif variant in VARIANTS:
         for step in VARIANTS[variant]:
             apply_step(engine_dir, step, check_only=check_only)
+        if variant == "compat-pin" and not check_only:
+            _apply_pin_grafts(engine_dir)
     else:
         raise RuntimeError(f"Unknown variant {variant!r}; expected 'auto', 'nx2apple' or one of {sorted(VARIANTS)}")
 
