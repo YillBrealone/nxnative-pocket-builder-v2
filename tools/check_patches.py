@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "manifests" / "engines.json"
 WORKFLOWS = ROOT / ".github" / "workflows"
+TOOLS = ROOT / "tools"
 
 
 class CheckFailed(RuntimeError):
@@ -101,7 +102,19 @@ def check_compat(work: Path) -> list[str]:
     if check.returncode != 0:
         raise CheckFailed(f"touch editor does not apply to the compat classic tree:\n"
                           f"{(check.stderr or check.stdout).strip()[-1500:]}")
-    return [f"compat: touch editor applies to the classic tree at {classic[:12]}"]
+    # The shader step calls ios_metal.tools(), which 4bb2f47f does not define; the overlay restores it.
+    # Guard it here so a re-sync to a tree that still lacks tools() cannot reach a build again.
+    metal = engine / "dm/ios/tools/ios_metal.py"
+    if metal.is_file():
+        sys.path.insert(0, str(TOOLS))
+        import classic_pin_overlay
+        classic_pin_overlay.restore_ios_metal_tools(engine)
+        if "def tools(" not in metal.read_text(encoding="utf-8"):
+            raise CheckFailed(
+                f"ios_metal.tools() is missing at {classic[:12]} and the overlay did not restore it; "
+                "own_compilers.py would die with AttributeError: module 'ios_metal' has no attribute 'tools'")
+    return [f"compat: touch editor applies to the classic tree at {classic[:12]}; "
+            f"ios_metal.tools() present"]
 
 
 def check_nx2apple(work: Path) -> list[str]:

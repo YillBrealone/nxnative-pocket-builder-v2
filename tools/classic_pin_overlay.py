@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 # The revision this overlay was written against.
@@ -71,8 +72,36 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
         shutil.copyfile(source, fixture)
         written.append(fixture)
 
+    written.extend(restore_ios_metal_tools(engine))
     # The chain header is content-addressed: regenerate it from this tree's own tool.
     return written
+
+
+# dm/gfx/tools/dmsh_build.py calls ios_metal.tools() when it sets up the iOS precompiled header, but
+# 4bb2f47f defines no tools() (and its own test, test_shader_pch.py::test_ios_tools_resolves_once_and_
+# falls_back, fails at the pin with "module 'ios_metal' has no attribute '_tools'"). Without it the
+# build dies before xcodebuild with "AttributeError: module 'ios_metal' has no attribute 'tools'".
+# The patch restores tools() to the contract those tests describe.
+_TOOLS_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/ios_metal-tools.patch"
+
+
+def restore_ios_metal_tools(engine: Path) -> list[str]:
+    """Apply the missing ios_metal.tools() that the shader step calls. Idempotent."""
+    target = engine / "dm/ios/tools/ios_metal.py"
+    if not target.is_file():
+        return []
+    if "def tools(" in target.read_text(encoding="utf-8"):
+        return []
+    if not _TOOLS_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_TOOLS_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_TOOLS_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not restore ios_metal.tools() in the classic tree, and the shader step calls it: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
 
 
 def classic_engine_overlay(engine: Path, repo_dir: Path, classic_sha: str, overlay_version: int) -> None:
