@@ -463,7 +463,15 @@ jobs:
                 # (rewrite_main.log for the NSO rewriter, extract_*.log, dmsh_build.log, ...): the newest two
                 # by name, with the lines that carry the reason.
                 if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR/logs" ]]; then
-                  for lf in $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null | head -n 2); do
+                  # The shader step's log is usually the reason (it runs before build_ipa.sh and its
+                  # failure leaves no Xcode log): give it a slot of its own, then the newest other log.
+                  CHOSEN=()
+                  [[ -f "$BUILD_DIR/logs/dmsh_build.log" ]] && CHOSEN+=("$BUILD_DIR/logs/dmsh_build.log")
+                  for lf in $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null); do
+                    [[ "$(basename "$lf")" == dmsh_build.log ]] && continue
+                    CHOSEN+=("$lf"); (( ${#CHOSEN[@]} >= 3 )) && break
+                  done
+                  for lf in "${CHOSEN[@]}"; do
                     reason="$({ grep -a -E '\[RED\]|rror|assert|mismatch|Traceback|No such' "$lf" 2>/dev/null || true; } | tail -n 2 | tr -d '\r' | cut -c1-260 | paste -sd' | ' -)"
                     if [[ -n "$reason" ]]; then echo "::error::$(basename "$lf"): ${reason}"; fi
                   done
