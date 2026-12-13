@@ -31,6 +31,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 # The revision this overlay was written against.
@@ -73,7 +74,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
         written.append(fixture)
 
     written.extend(restore_ios_metal_tools(engine))
-    # The chain header is content-addressed: regenerate it from this tree's own tool.
+    written.extend(stamp_chain_headers(engine))
     return written
 
 
@@ -102,6 +103,36 @@ def restore_ios_metal_tools(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
+
+
+def stamp_chain_headers(engine: Path) -> list[str]:
+    """Re-stamp the chain version headers from this tree's own dmsh_chain.py. Idempotent.
+
+    The chain version is content-addressed: dmsh_chain.version() hashes the sources the chain runs
+    (dmsh_chain.FILES, ios_metal.py among them), so the overlay's own edits change it. dmsh_build
+    then writes its libraries to ``b-<V>/`` for the V this tree computes while build_ipa.sh packs
+    against the DMSH_CHAIN the chain header names, and a header that no longer matches dies at
+    "no iOS shader libraries". The classic renderer reads dm/gfx/nvn/legacy/dmsh_chain.h, which
+    nothing re-stamps (scripts/build_ipa_from_nsp.py chain_header() covers only the main copy), and
+    at 4bb2f47f the committed copy is already stale. Both copies are the same generated text:
+    stamp the main one with the engine's own tool and mirror it.
+    """
+    tool = engine / "dm/gfx/tools/dmsh_chain.py"
+    if not tool.is_file():
+        raise OverlayError(f"missing {tool}")
+    ran = subprocess.run([sys.executable, str(tool), "--header"], cwd=engine,
+                         capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise OverlayError("dmsh_chain.py --header failed: " + (ran.stderr or ran.stdout).strip()[-400:])
+    main = engine / "dm/gfx/nvn/dmsh_chain.h"
+    if not main.is_file() or "#define DMSH_CHAIN" not in main.read_text(encoding="utf-8"):
+        raise OverlayError(f"dmsh_chain.py --header wrote no chain version to {main}")
+    written = [main]
+    legacy = engine / "dm/gfx/nvn/legacy/dmsh_chain.h"
+    if legacy.parent.is_dir():
+        legacy.write_bytes(main.read_bytes())
+        written.append(legacy)
+    return written
 
 
 def classic_engine_overlay(engine: Path, repo_dir: Path, classic_sha: str, overlay_version: int) -> None:
