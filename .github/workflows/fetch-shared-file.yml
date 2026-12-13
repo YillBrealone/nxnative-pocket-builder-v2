@@ -41,7 +41,7 @@ jobs:
   fetch:
     name: Download the file and report its lines
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -89,12 +89,13 @@ jobs:
               waitUntil: 'domcontentloaded', timeout: 120000,
             });
             // The host may answer with a browser challenge first: wait it out.
-            const download = page.waitForEvent('download', { timeout: 120000 });
-            for (let i = 0; i < 45; i++) {
+            const download = page.waitForEvent('download', { timeout: 45000 });
+            for (let i = 0; i < 20; i++) {
               const title = (await page.title()) || '';
               if (!/just a moment/i.test(title)) break;
               await page.waitForTimeout(2000);
             }
+            console.log('::notice title=fetched::' + id + ' page title: ' + (await page.title() || '(none)').replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A'));
             let got;
             try {
               got = await download;
@@ -106,7 +107,7 @@ jobs:
                   break;
                 } catch (e2) { /* try the next label */ }
               }
-              got = await page.waitForEvent('download', { timeout: 120000 });
+              got = await page.waitForEvent('download', { timeout: 45000 });
             }
             const name = (await got.suggestedFilename()) || (id + '.txt');
             const dest = path.join('shared', name.replace(/[/\\]/g, '_'));
