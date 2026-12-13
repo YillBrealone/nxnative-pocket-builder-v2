@@ -75,6 +75,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
 
     written.extend(restore_ios_metal_tools(engine))
     written.extend(restore_legacy_resource_audit(engine))
+    written.extend(restore_launcher_availability(engine))
     written.extend(stamp_chain_headers(engine))
     return written
 
@@ -86,6 +87,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
 # The patch restores tools() to the contract those tests describe.
 _TOOLS_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/ios_metal-tools.patch"
 _AUDIT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-audit-image-reads.patch"
+_LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/launcher-availability.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -128,6 +130,31 @@ def restore_legacy_resource_audit(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not make the legacy resource audit read the packed library images: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_launcher_availability(engine: Path) -> list[str]:
+    """Gate the launcher's newer SwiftUI calls behind #available. Idempotent.
+
+    Launcher.swift calls onChange with two closures (iOS 17's) and scrollBounceBehavior (iOS 16.4)
+    while the classic export compiles the app for iOS 16.1, so xcodebuild stopped on three
+    availability errors. The patch routes both through the launcher's own launcherScrollMargins
+    pattern of a #available-gated View helper.
+    """
+    target = engine / "dm/ios/Sources/Launcher.swift"
+    if not target.is_file():
+        return []
+    if "launcherScrollBounce" in target.read_text(encoding="utf-8"):
+        return []
+    if not _LAUNCHER_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_LAUNCHER_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_LAUNCHER_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not gate the launcher's SwiftUI calls for the classic deployment target: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]

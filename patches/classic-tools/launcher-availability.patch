@@ -1,0 +1,45 @@
+--- a/dm/ios/Sources/Launcher.swift
++++ b/dm/ios/Sources/Launcher.swift
+@@ -174,8 +174,8 @@ private struct LauncherView: View {
+             LanPlay.follow(m)
+             if let v = m.values["DM_ROTATION"] { dm_rotation_set(v) }
+         }
+-        .onChange(of: m.values["DM_NETWORK"] ?? "") { _, _ in LanPlay.follow(m) }
+-        .onChange(of: m.values["DM_ROTATION"]) { _, v in if let v { dm_rotation_set(v) } }
++        .launcherOnChange(m.values["DM_NETWORK"] ?? "") { _ in LanPlay.follow(m) }
++        .launcherOnChange(m.values["DM_ROTATION"]) { v in if let v { dm_rotation_set(v) } }
+     }
+ 
+     private func refreshCloudSaves() {
+@@ -244,7 +244,7 @@ private struct LauncherView: View {
+             }
+             .padding(.horizontal, 16).padding(.vertical, 16)
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .launcherScrollBounce()
+     }
+ 
+     private var advancedPage: some View {
+@@ -263,7 +263,7 @@ private struct LauncherView: View {
+             ScrollView {
+                 AdvancedSettingsContent(m: m)
+             }
+-            .scrollBounceBehavior(.basedOnSize)
++            .launcherScrollBounce()
+         }
+     }
+ 
+@@ -370,4 +370,13 @@ private extension View {
+         if #available(iOS 17.0, *) { self.contentMargins(.horizontal, 12, for: .scrollContent) }
+         else { self }
+     }
++    @ViewBuilder func launcherScrollBounce() -> some View {
++        if #available(iOS 16.4, *) { self.scrollBounceBehavior(.basedOnSize) }
++        else { self }
++    }
++    // The two-closure onChange is iOS 17's; the one-closure form below means the same on change
++    @ViewBuilder func launcherOnChange<T: Equatable>(_ value: T, _ action: @escaping (T) -> Void) -> some View {
++        if #available(iOS 17.0, *) { self.onChange(of: value) { _, new in action(new) } }
++        else { self.onChange(of: value) { new in action(new) } }
++    }
+ }
