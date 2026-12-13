@@ -1,0 +1,155 @@
+name: Fetch a shared file (browser diagnostics)
+
+# fetch-runtime-log.yml asks the host's API for a download code with plain curl.
+# When the host fronts its pages with a browser challenge, that fetch receives
+# the challenge instead of the page and no token can be read. This workflow
+# drives a real browser: the page passes the challenge on its own, its script
+# prepares the download, and the file arrives as a browser download.
+#
+# It only reads: it never rebuilds, and it never writes to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_ids:
+        description: "TempFile file ids to fetch (space separated)"
+        required: true
+        type: string
+      pattern:
+        description: "Only lines matching this regular expression"
+        required: false
+        type: string
+        default: "\\[RED\\]|error|fail|fault|crash|panic|abort|assert|boot|profile|entry|GPU|Metal|MDIE|SIG|exception|watchdog|timeout|kill"
+      limit:
+        description: "How many matching lines to report per file"
+        required: false
+        type: string
+        default: "80"
+      head:
+        description: "How many lines of the beginning of each log to report"
+        required: false
+        type: string
+        default: "80"
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    name: Download the file and report its lines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Drive a browser through the host's own page
+        shell: bash
+        env:
+          FILE_IDS: ${{ inputs.file_ids }}
+        run: |
+          set -uo pipefail
+          set +e
+          npm i --no-save playwright >/dev/null 2>&1
+          npx playwright install chromium --with-deps >/dev/null 2>&1
+          mkdir -p shared
+          node <<'JS'
+          const { chromium } = require('playwright');
+          const fs = require('fs');
+          const path = require('path');
+
+          async function grab(id) {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            await page.goto('https://tempfile.org/' + id, {
+              waitUntil: 'domcontentloaded', timeout: 120000,
+            });
+            // The host may answer with a browser challenge first: wait it out.
+            const download = page.waitForEvent('download', { timeout: 120000 });
+            for (let i = 0; i < 45; i++) {
+              const title = (await page.title()) || '';
+              if (!/just a moment/i.test(title)) break;
+              await page.waitForTimeout(2000);
+            }
+            let got;
+            try {
+              got = await download;
+            } catch (e) {
+              // The page's own countdown may have expired: press its control.
+              for (const label of ['Retry download', 'Download']) {
+                try {
+                  await page.getByText(label, { exact: false }).first().click({ timeout: 5000 });
+                  break;
+                } catch (e2) { /* try the next label */ }
+              }
+              got = await page.waitForEvent('download', { timeout: 120000 });
+            }
+            const name = (await got.suggestedFilename()) || (id + '.txt');
+            const dest = path.join('shared', name.replace(/[/\\]/g, '_'));
+            await got.saveAs(dest);
+            const size = fs.statSync(dest).size;
+            console.log('::notice title=fetched::' + name + ' = ' + size + ' byte(s) from ' + id);
+            await browser.close();
+          }
+
+          (async () => {
+            for (const id of process.env.FILE_IDS.split(/[\s,]+/).filter(Boolean)) {
+              try {
+                await grab(id);
+              } catch (e) {
+                console.log('::error title=fetched::' + id + ': ' + e.message);
+              }
+            }
+          })();
+          JS
+          echo "downloaded: $(ls -la shared/ | tail -n +2 | wc -l | tr -d ' ') file(s)"
+
+      - name: Report the logs' lines
+        shell: bash
+        env:
+          PATTERN: ${{ inputs.pattern }}
+          LIMIT: ${{ inputs.limit }}
+          HEAD: ${{ inputs.head }}
+        run: |
+          set -uo pipefail
+          set +e
+          for f in shared/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            total="$(wc -l < "$f" | tr -d ' ')"
+            echo "::notice title=${name}::the log holds ${total} line(s)"
+            {
+              echo "### ${name}: the first ${HEAD} line(s)"
+              head -n "${HEAD}" "$f" | cut -c1-500
+              echo "### ${name}: the last 30 line(s)"
+              tail -n 30 "$f" | cut -c1-500
+            } > /tmp/edges.txt
+            split -l 25 /tmp/edges.txt /tmp/edges.part. || true
+            for part in /tmp/edges.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+            grep -a -E -- "${PATTERN}" "$f" > /tmp/matches.txt || true
+            count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
+            echo "::notice title=${name}::${count} line(s) match /${PATTERN}/; the first ${LIMIT} are below"
+            head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 > /tmp/m2.txt
+            split -l 25 /tmp/m2.txt /tmp/m.part. || true
+            for part in /tmp/m.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+            sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' "$f" | cut -c1-120 | sort | uniq -c | sort -rn | head -n 40 > /tmp/shapes.txt
+            split -l 25 /tmp/shapes.txt /tmp/s.part. || true
+            for part in /tmp/s.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+          done
+          true
+
+      - name: Keep the logs as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shared-files
+          path: shared/
+          if-no-files-found: ignore
