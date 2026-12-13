@@ -582,6 +582,7 @@ jobs:
           echo "build dir: $BD"
           ls "$BD" 2>/dev/null | head -8
           PS="$(find "$BD" -name 'sdk.patched.bin' -print -quit 2>/dev/null || true)"
+          PM="$(find "$BD" -name 'main.patched.bin' -print -quit 2>/dev/null || true)"
           echo "sdk.patched.bin: ${PS:-none}"
           IPA="$(ls "$RUNNER_TEMP"/*.ipa 2>/dev/null | head -1)"
           echo "ipa: ${IPA:-none}"
@@ -589,12 +590,20 @@ jobs:
           if [[ -n "$IPA" ]]; then
             rm -rf /tmp/ipa_x && mkdir -p /tmp/ipa_x
             unzip -o -q "$IPA" 'Payload/*.app/*' -d /tmp/ipa_x 2>/dev/null || true
+            echo "== files over 1M in the app =="
+            find /tmp/ipa_x -type f -size +1M -exec ls -la {} + 2>/dev/null | head -6
             APP="$(find /tmp/ipa_x -type f -path '*.app/*' -size +1M -print -quit 2>/dev/null || true)"
             echo "app binary: ${APP:-none}"
           fi
           {
             echo "== staged rewriter output =="
             if [[ -n "$PS" ]]; then python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in "$PS"; else echo "(missing)"; fi
+            if [[ -n "$PM" ]]; then echo "== main output run search =="; python pb-v2/tools/inspect_module.py --engine-dir engine-src --name main --in "$PM" 2>/dev/null | grep -E "B runs|window at" | head -4; fi
+            echo "== generated embed assembly =="
+            find "$BD" -name '*.s' -path '*embed*' 2>/dev/null | head -3
+            SFILE="$(find "$BD" -name '*.s' 2>/dev/null | head -1)"
+            echo "assembly file: ${SFILE:-none}"
+            if [[ -n "$SFILE" ]]; then head -40 "$SFILE"; fi
             if [[ -n "$APP" ]]; then
               echo "== app binary: __dmsdkimg section =="
               OFF=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
@@ -603,25 +612,17 @@ jobs:
               if [[ -n "$OFF" && -n "$SIZE" ]]; then
                 dd if="$APP" of=/tmp/sdk_sect.bin bs=1 skip=$((OFF)) count=$((SIZE)) 2>/dev/null
                 python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in /tmp/sdk_sect.bin
+                echo "== first 64 bytes: staged bin vs section =="
+                if [[ -n "$PS" ]]; then head -c 64 "$PS" | xxd | head -4; fi
+                head -c 64 /tmp/sdk_sect.bin | xxd | head -4
               fi
-              echo "== app binary whole-file run search =="
-              APPBIN="$APP" python3 - << 'PYEOF'
-          import struct
-          buf = open(__import__('os').environ.get('APPBIN', ''), 'rb').read()
-          hits = []
-          for o in range(0, len(buf) - 32, 4):
-              w = [struct.unpack_from('<I', buf, o + 4 * i)[0] for i in range(8)]
-              if all((x >> 26) == 5 for x in w) and all(w[i + 1] - w[i] == 7 for i in range(7)):
-                  hits.append(o)
-          print('stride-7 B runs at:', ', '.join(hex(o) for o in hits[:20]) if hits else 'none')
-          PYEOF
             fi
           } > report.txt 2>&1 || true
           wc -l report.txt
           mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
           for part in parts/report.part.??; do
             [ -f "$part" ] || continue
-            echo "::notice title=module debug artifacts::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+            echo "::notice title=module debug artifacts::$(sed -e 's/%/%25/g' -e 's/\\r/%0D/g' "$part" | tr '\\n' '\\001' | sed 's/\\001/%0A/g')" || true
           done
           true
 
