@@ -92,6 +92,101 @@ bool dm_pad_edit_offered(void) { return g_view != nil && [g_view padLayout] != 2
 void dm_pad_edit_begin(void) { [g_view padEditBeginUI]; }
 """
 
+# Upstream's menu drives the pad through nine C functions (DmGameMenu.h: scale, opacity, the per-group
+# show/hide toggles, custom-offered / custom-changed / custom-reset). The modern DmGamepad.m branch
+# defines them next to its own state; DmGamepad_legacy.inc -- the host this pin's 16.1/17.0 Metal 3
+# build compiles -- never had them, so GameMenu.o fails the link with nine undefined symbols. Define
+# them here: scale and opacity ride on the editor's saved DmPadEditState (the cards agree with the
+# menu), the group toggles live in g_menu_show / DmPadShow (the key the modern branch uses).
+MENU_HELPERS_ANCHOR = """@interface DmGamepad : UIView
+"""
+MENU_HELPERS_ADDITION = """// Pocket Builder: the in-game menu's Touch controls section (GameMenu.swift) hides groups of controls
+// through the C API at the end of this file. The four slots are left stick, D-pad, right stick, L3 / R3.
+static BOOL g_menu_show[4] = {YES, YES, YES, YES};
+static BOOL menu_group_on(int g) { return g < 0 || g > 3 || g_menu_show[g]; }
+static BOOL menu_hide_key(int b) {   // the D-pad's four directions and the L3 / R3 clicks
+    if (b == B_LEFT || b == B_UP || b == B_RIGHT || b == B_DOWN) return !menu_group_on(1);
+    if (b == B_LS || b == B_RS) return !menu_group_on(3);
+    return NO;
+}
+static void menu_load_prefs(void) {
+    static BOOL once; if (once) return; once = YES;
+    NSArray *show = [NSUserDefaults.standardUserDefaults arrayForKey:@"DmPadShow"];
+    if (show.count == 4) for (int i = 0; i < 4; i++) g_menu_show[i] = [show[i] intValue] != 0;
+}
+static void menu_save_prefs(void) {
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:4];
+    for (int i = 0; i < 4; i++) [a addObject:@(g_menu_show[i] ? 1 : 0)];
+    [NSUserDefaults.standardUserDefaults setObject:a forKey:@"DmPadShow"];
+}
+@interface DmGamepad : UIView
+"""
+
+LAYOUT_HOOK_ANCHOR = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
+    _ring.hidden = _knob.hidden = _tap;
+"""
+LAYOUT_HOOK_ADDITION = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full) || menu_hide_key(b);
+    _ring.hidden = _knob.hidden = _tap || !menu_group_on(0);
+"""
+
+# The C side calls applyLayout (the layer visibility pass); the class defines it but its @interface
+# did not declare it for callers outside the implementation.
+INTERFACE_DECL_ANCHOR = """- (void)padEditGeometryChanged;
+"""
+INTERFACE_DECL_ADDITION = """- (void)padEditGeometryChanged;
+- (void)applyLayout;
+"""
+
+MENU_API_ADDITION = """
+// Pocket Builder: the in-game menu's "Touch controls" rows (GameMenu.swift, DmGameMenu.h). Scale and
+// opacity ride on the editor's saved state so the cards and the menu agree; the group toggles are the
+// g_menu_show slots above and DmPadShow in NSUserDefaults (the modern front's own key).
+int dm_pad_scale(void) { menu_load_prefs(); return g_view ? (int)([g_view padEditState].scale * 100 + 0.5) : 100; }
+void dm_pad_scale_set(int pct) {
+    if (!g_view || pct < 40 || pct > 400) return;
+    [[g_view padEditState] setScale:pct / 100.0];
+    [[g_view padEditState] save];
+    [g_view padEditGeometryChanged];
+}
+int dm_pad_opacity(void) { menu_load_prefs(); return g_view ? (int)([g_view padEditState].opacity * 100 + 0.5) : 100; }
+void dm_pad_opacity_set(int pct) {
+    if (!g_view || pct < 15 || pct > 100) return;
+    [[g_view padEditState] setOpacity:pct / 100.0];
+    [[g_view padEditState] save];
+    [g_view padEditApplyOpacity];
+}
+bool dm_pad_control_shown(int control) { menu_load_prefs(); return menu_group_on(control); }
+void dm_pad_control_set(int control, bool on) {
+    if (control < 0 || control > 3) return;
+    menu_load_prefs();
+    if (g_menu_show[control] == (BOOL)on) return;
+    g_menu_show[control] = on;
+    menu_save_prefs();
+    [g_view applyLayout];
+}
+bool dm_pad_custom_offered(void) { return dm_pad_edit_offered(); }
+bool dm_pad_custom_changed(void) {
+    menu_load_prefs();
+    for (int i = 0; i < 4; i++) if (!g_menu_show[i]) return YES;
+    return g_view && [[g_view padEditState] hasEdits];
+}
+void dm_pad_custom_reset(void) {
+    menu_load_prefs();
+    for (int i = 0; i < 4; i++) g_menu_show[i] = YES;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DmPadShow"];
+    if (g_view) {
+        DmPadEditState *state = [g_view padEditState];
+        [state resetAll:YES];
+        [state setScale:1];
+        [state setOpacity:1];
+        [state save];
+        [g_view applyLayout];
+        [g_view padEditApplyOpacity];
+        [g_view padEditGeometryChanged];
+    }
+}
+"""
+
 BRIDGE_ANCHOR = """#import "DmGameMenu.h"
 """
 BRIDGE_ADDITION = """#import "DmGameMenu.h"
@@ -103,7 +198,7 @@ void dm_pad_edit_begin(void);
 
 
 def bridge_editor_api(engine_dir: Path) -> list[str]:
-    """Export the editor entry points from the classic host and let Swift see them."""
+    """Export the editor entry points and the menu's pad API from the classic host; let Swift see them."""
     done: list[str] = []
     inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
     if inc.is_file():
@@ -111,8 +206,23 @@ def bridge_editor_api(engine_dir: Path) -> list[str]:
         if "dm_pad_edit_begin" not in text:
             if text.count(EDIT_API_ANCHOR) != 1:
                 raise RuntimeError(f"pad layout API moved in {inc}: cannot place the editor entry points")
-            inc.write_text(text.replace(EDIT_API_ANCHOR, EDIT_API_ANCHOR + EDIT_API_ADDITION), encoding="utf-8")
+            text = text.replace(EDIT_API_ANCHOR, EDIT_API_ANCHOR + EDIT_API_ADDITION, 1)
             done.append("DmGamepad_legacy.inc")
+        if "dm_pad_custom_reset" not in text:
+            # The menu API: the group-toggle state above the class, the two visibility hooks in
+            # applyLayout, the applyLayout declaration for the C callers, then the nine functions.
+            for anchor, addition, what in (
+                (MENU_HELPERS_ANCHOR, MENU_HELPERS_ADDITION, "the menu group toggles"),
+                (LAYOUT_HOOK_ANCHOR, LAYOUT_HOOK_ADDITION, "the applyLayout visibility hooks"),
+                (INTERFACE_DECL_ANCHOR, INTERFACE_DECL_ADDITION, "the applyLayout declaration"),
+                (EDIT_API_ANCHOR + EDIT_API_ADDITION, EDIT_API_ANCHOR + EDIT_API_ADDITION + MENU_API_ADDITION, "the menu pad API"),
+            ):
+                if text.count(anchor) != 1:
+                    raise RuntimeError(f"{what} cannot be placed in {inc}: the anchor moved")
+                text = text.replace(anchor, addition, 1)
+            if not done:
+                done.append("DmGamepad_legacy.inc")
+        inc.write_text(text, encoding="utf-8")
     header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
     if header.is_file():
         text = header.read_text(encoding="utf-8")
