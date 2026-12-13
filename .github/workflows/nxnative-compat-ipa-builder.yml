@@ -76,6 +76,11 @@ on:
         required: false
         type: string
         default: ""
+      debug_modules:
+        description: "Dump per-module head/MOD0 facts before and after the rewrite (diagnostics; pairs with Survey Only)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -316,6 +321,48 @@ jobs:
             SURVEY_FILE="$(find "$RUNNER_TEMP/GameFiles" -name "survey.md" -type f -print -quit)"
             [[ -n "$SURVEY_FILE" && -f "$SURVEY_FILE" ]] && cat "$SURVEY_FILE"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Debug: dump module head and MOD0 facts (sdk)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          M=sdk
+          EXEFS=""
+          while IFS= read -r d; do
+            if [[ -f "$d/$M" ]]; then EXEFS="$d"; break; fi
+          done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
+          echo "ExeFS dir: ${EXEFS:-none}"
+          if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            echo "::notice title=module debug $M::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+          done
+          true
+
+      - name: "Debug: dump module head and MOD0 facts (subsdk0)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          M=subsdk0
+          EXEFS=""
+          while IFS= read -r d; do
+            if [[ -f "$d/$M" ]]; then EXEFS="$d"; break; fi
+          done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
+          echo "ExeFS dir: ${EXEFS:-none}"
+          if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            echo "::notice title=module debug $M::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+          done
+          true
 
       - name: Prepare shader toolchain lock and optional cache key
         if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
