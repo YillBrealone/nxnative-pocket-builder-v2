@@ -121,9 +121,9 @@
 +        if #available(iOS 16.4, *) { self.presentationCompactAdaptation(.popover) }
 +        else { self }
 +    }
-+    // The counting numericText(value:) is iOS 17's; plain numericText fades the digits instead
++    // The counting numericText(value:) is iOS 17's; numericText(countsDown:) is the 16.0 form
 +    @ViewBuilder func rowNumericText(_ value: Double) -> some View {
 +        if #available(iOS 17.0, *) { self.contentTransition(.numericText(value: value)) }
-+        else { self.contentTransition(.numericText) }
++        else { self.contentTransition(.numericText(countsDown: false)) }
 +    }
 +}
