@@ -130,19 +130,28 @@ def check_compat(work: Path) -> list[str]:
         if marker not in body:
             raise CheckFailed(f"the menu pad API is missing from DmGamepad_legacy.inc ({marker!r}); "
                               "GameMenu.o would fail the link with undefined dm_pad_* symbols")
-    # loader.c keeps dm_sdk_modules / dm_sdk_swkbd_workbuf_offset for its own branch; the legacy
-    # loader needs them too (hle_os.c, hle_swkbd.c and hle_stack_alloc.c call them unconditionally).
+    # loader.c keeps dm_sdk_modules / dm_sdk_swkbd_workbuf_offset / guest_next_sym for its own
+    # branch; the legacy loader needs them too (hle_os.c, hle_swkbd.c, hle_stack_alloc.c and
+    # hle_ro.c call them unconditionally), and front_ios.m keeps front_screenshot_take in its
+    # modern branch while the menu calls it from GameMenu.swift.
     sys.path.insert(0, str(TOOLS))
     import classic_pin_overlay
     classic_pin_overlay.restore_loader_sdk_api(engine)
+    classic_pin_overlay.restore_front_screenshot(engine)
     loader = engine / "dm/host/loader_legacy.inc"
     body = loader.read_text(encoding="utf-8", errors="replace") if loader.is_file() else ""
-    for marker in ("int dm_sdk_modules", "size_t dm_sdk_swkbd_workbuf_offset"):
+    for marker in ("int dm_sdk_modules", "size_t dm_sdk_swkbd_workbuf_offset", "void *guest_next_sym"):
         if marker not in body:
             raise CheckFailed(f"the loader SDK queries are missing from loader_legacy.inc ({marker!r}); "
-                              "hle_os / hle_swkbd / hle_stack_alloc would fail the link")
+                              "hle_os / hle_swkbd / hle_stack_alloc / hle_ro would fail the link")
+    front = engine / "dm/ios/Sources/front_ios_legacy.inc"
+    body = front.read_text(encoding="utf-8", errors="replace") if front.is_file() else ""
+    for marker in ("void front_screenshot_take(void)", "shot_import_photos"):
+        if marker not in body:
+            raise CheckFailed(f"the screenshot capture is missing from front_ios_legacy.inc ({marker!r}); "
+                              "GameMenu.o would fail the link with an undefined front_screenshot_take")
     return [f"compat: touch editor applies to the classic tree at {classic[:12]}; "
-            f"ios_metal.tools() present; menu pad API and loader SDK queries land"]
+            f"ios_metal.tools() present; menu pad API, loader SDK queries and screenshot land"]
 
 
 def check_nx2apple(work: Path) -> list[str]:

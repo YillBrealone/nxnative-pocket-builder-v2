@@ -77,6 +77,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_legacy_resource_audit(engine))
     written.extend(restore_launcher_availability(engine))
     written.extend(restore_loader_sdk_api(engine))
+    written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
     return written
 
@@ -90,6 +91,7 @@ _TOOLS_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/ios_
 _AUDIT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-audit-image-reads.patch"
 _LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/launcher-availability.patch"
 _LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-sdk-api.patch"
+_SHOT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/front-screenshot.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -183,6 +185,32 @@ def restore_loader_sdk_api(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not port the SDK queries onto the legacy loader: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_front_screenshot(engine: Path) -> list[str]:
+    """Port front_screenshot_take onto the legacy front. Idempotent.
+
+    The in-game menu's Take Screenshot row (GameMenu.swift) and the controller Capture button call
+    front_screenshot_take, which front_ios.m defines only inside its modern-renderer branch; the
+    16.1 Metal 3 build compiles front_ios_legacy.inc instead and the link failed on the missing
+    symbol. The patch ports the capture cluster (dm_gfx_capture_next into Photos, Documents/album/
+    fallback) with its g_root / g_layer statics matching the legacy front's own.
+    """
+    target = engine / "dm/ios/Sources/front_ios_legacy.inc"
+    if not target.is_file():
+        return []
+    if "front_screenshot_take" in target.read_text(encoding="utf-8"):
+        return []
+    if not _SHOT_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_SHOT_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_SHOT_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not port the screenshot capture onto the legacy front: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
