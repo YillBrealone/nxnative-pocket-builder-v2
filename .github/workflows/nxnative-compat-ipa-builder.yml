@@ -573,6 +573,47 @@ jobs:
         run: |
           python pb-v2/tools/ci_helpers.py upload-gofile --file "$RUNNER_TEMP/$IPA_FILENAME" --label "IPA"
 
+      - name: "Debug: probe staged bin and assembler objects"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            BD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build"
+            PS="$(find "$BD" -name 'sdk.patched.bin' -print -quit 2>/dev/null || true)"
+            echo "staged bin now: ${PS:-none}"
+            if [[ -n "$PS" ]]; then shasum "$PS"; head -c 32 "$PS" | xxd; fi
+            echo "== embed.S.o hunt =="
+            while IFS= read -r O; do
+              [ -f "$O" ] || continue
+              echo "--- $O"
+              OFF=$(otool -l "$O" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
+              SIZE=$(otool -l "$O" | awk '/sectname __dmsdkimg/{f=1} f && / size/{print $2; exit}')
+              echo "section offset $OFF size $SIZE"
+              if [[ -n "$OFF" && -n "$SIZE" ]]; then
+                dd if="$O" bs=1 skip=$((OFF)) count=32 2>/dev/null | xxd
+              fi
+            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" -iname 'embed*s*.o' 2>/dev/null | head -3)
+            echo "== gates/obs tables =="
+            for T in gates obs; do
+              GT="$(find "$BD" -name "sdk.$T.tsv" -print -quit 2>/dev/null || true)"
+              if [[ -n "$GT" ]]; then echo "--- $GT"; head -8 "$GT"; fi
+            done
+          } > probe.txt 2>&1 || true
+          wc -l probe.txt
+          mkdir -p parts2 && rm -f parts2/probe.part.* && split -l 25 probe.txt parts2/probe.part. || true
+          for part in parts2/probe.part.??; do
+            [ -f "$part" ] || continue
+            python3 - "$part" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1]).read().replace('\r', '')
+          enc = data.replace('%', '%25').replace('\n', '%0A')
+          print("::notice title=module debug probe::" + enc)
+          PYEOF
+            true
+          done
+          true
+
       - name: "Debug: inspect built module artifacts (sdk)"
         if: inputs.debug_modules
         shell: bash
