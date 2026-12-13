@@ -334,7 +334,11 @@ jobs:
           done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
           echo "ExeFS dir: ${EXEFS:-none}"
           if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
-          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite > report.txt 2>&1 || true
+          PROF="$(find "$RUNNER_TEMP/GameFiles" -name patches.py -print -quit 2>/dev/null || true)"
+          if [[ -n "$PROF" ]]; then PROF="$(dirname "$PROF")"; else PROF=""; fi
+          echo "profile dir: ${PROF:-none}"
+          find "$RUNNER_TEMP/GameFiles" -name patches.py -o -name game.tsv 2>/dev/null | head -5
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite --profile "$PROF" > report.txt 2>&1 || true
           wc -l report.txt
           mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
           for part in parts/report.part.??; do
@@ -355,7 +359,11 @@ jobs:
           done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
           echo "ExeFS dir: ${EXEFS:-none}"
           if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
-          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite > report.txt 2>&1 || true
+          PROF="$(find "$RUNNER_TEMP/GameFiles" -name patches.py -print -quit 2>/dev/null || true)"
+          if [[ -n "$PROF" ]]; then PROF="$(dirname "$PROF")"; else PROF=""; fi
+          echo "profile dir: ${PROF:-none}"
+          find "$RUNNER_TEMP/GameFiles" -name patches.py -o -name game.tsv 2>/dev/null | head -5
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite --profile "$PROF" > report.txt 2>&1 || true
           wc -l report.txt
           mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
           for part in parts/report.part.??; do

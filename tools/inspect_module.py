@@ -99,13 +99,32 @@ def main() -> int:
         lines.append(s)
 
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+
+
+    def find_b_runs(buf: bytes, label: str) -> None:
+        """Offsets where eight consecutive words are B's whose immediates step by 7
+        (the shape the shipped Lucky Tower Ultimate sdk head had: a run of stub
+        branches). Finding it in the rewriter's output means the head on the device
+        is a misplaced copy of this region."""
+        hits = []
+        for o in range(0, len(buf) - 32, 4):
+            w = [struct.unpack_from('<I', buf, o + 4 * i)[0] for i in range(8)]
+            if all((x >> 26) == 5 for x in w) and all(w[i + 1] - w[i] == 7 for i in range(7)):
+                hits.append(o)
+        out(f'-- {label}: stride-7 B runs at: ' + (', '.join(f'{o:#x}' for o in hits[:12]) if hits else 'none'))
+        for o in hits[:4]:
+            out(f'   window at {o:#x}: ' + ' '.join(f'{struct.unpack_from("<I", buf, o + 4 * i)[0]:08x}' for i in range(8)))
+
+
     raw = open(args.src, 'rb').read()
     out(f'## module {args.name} ({args.src}, {len(raw)} bytes)')
     if raw[:4] == b'NSO0':
         mod = nso.load(raw, args.src)
         walk(bytes(mod.image), md, f'{args.name} as loaded (before rewrite)', out)
+        find_b_runs(bytes(mod.image), f'{args.name} as loaded')
     else:
         walk(raw, md, f'{args.name} raw bytes', out)
+        find_b_runs(raw, f'{args.name} raw')
 
     if args.rewrite:
         tmp = tempfile.mkdtemp(prefix=f'rewrite_{args.name}_')
@@ -116,30 +135,29 @@ def main() -> int:
         out(f'-- running: DM_GAME={args.profile!r} {" ".join(cmd[1:])}')
         r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors='replace')
         out(f'-- rewrite exit {r.returncode}; log tail:')
-        for line in (r.stdout + r.stderr).splitlines()[-25:]:
+        for line in (r.stdout + r.stderr).splitlines()[-15:]:
             out(f'   {line}')
         patched = os.path.join(tmp, f'{args.name}.patched.bin')
         if r.returncode == 0 and os.path.exists(patched):
             pdata = open(patched, 'rb').read()
             # the output is the raw image with a key page and patch area appended; its head is the image head
             img = pdata
-            walk(img[:0x40000], md, f'{args.name} after rewrite', out)
+            walk(img, md, f'{args.name} after rewrite', out)
+            find_b_runs(pdata, f'{args.name} after rewrite (whole file)')
             changed = os.path.join(tmp, f'{args.name}.changed.tsv')
             if os.path.exists(changed):
                 rows = [l for l in open(changed, errors='replace').read().splitlines() if l.strip()]
-                out(f'-- changed.tsv: {len(rows)} rows; those with an offset below 0x400:')
-                shown = 0
+                near = []
                 for l in rows:
                     try:
                         off = int(l.split('\t')[0].split()[0], 0)
                     except (ValueError, IndexError):
                         continue
                     if off < 0x400:
-                        out(f'   {l}')
-                        shown += 1
-                        if shown >= 40:
-                            out('   ...')
-                            break
+                        near.append(l)
+                out(f'-- changed.tsv: {len(rows)} rows; below 0x400: {len(near)}')
+                for l in near[:40]:
+                    out(f'   {l}')
         else:
             out(f'-- no {args.name}.patched.bin (exit {r.returncode})')
 
