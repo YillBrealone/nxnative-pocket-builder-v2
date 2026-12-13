@@ -103,6 +103,7 @@ MENU_HELPERS_ANCHOR = """@interface DmGamepad : UIView
 MENU_HELPERS_ADDITION = """// Pocket Builder: the in-game menu's Touch controls section (GameMenu.swift) hides groups of controls
 // through the C API at the end of this file. The four slots are left stick, D-pad, right stick, L3 / R3.
 static BOOL g_menu_show[4] = {YES, YES, YES, YES};
+static BOOL g_menu_swap_face = NO;   // A/B and X/Y swapped on the touch diamond (the modern front's own key)
 static BOOL menu_group_on(int g) { return g < 0 || g > 3 || g_menu_show[g]; }
 static BOOL menu_hide_key(int b) {   // the D-pad's four directions and the L3 / R3 clicks
     if (b == B_LEFT || b == B_UP || b == B_RIGHT || b == B_DOWN) return !menu_group_on(1);
@@ -113,6 +114,7 @@ static void menu_load_prefs(void) {
     static BOOL once; if (once) return; once = YES;
     NSArray *show = [NSUserDefaults.standardUserDefaults arrayForKey:@"DmPadShow"];
     if (show.count == 4) for (int i = 0; i < 4; i++) g_menu_show[i] = [show[i] intValue] != 0;
+    g_menu_swap_face = [NSUserDefaults.standardUserDefaults boolForKey:@"DmPadSwapFace"];
 }
 static void menu_save_prefs(void) {
     NSMutableArray *a = [NSMutableArray arrayWithCapacity:4];
@@ -127,6 +129,14 @@ LAYOUT_HOOK_ANCHOR = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap 
 """
 LAYOUT_HOOK_ADDITION = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full) || menu_hide_key(b);
     _ring.hidden = _knob.hidden = _tap || !menu_group_on(0);
+"""
+
+# The modern front swaps A/B and X/Y with one XOR in its facePos (DmGamepad.m: "Switch positions <->
+# Xbox positions"). The legacy facePos keeps each key's own editor item after the geometry lookup, so
+# the XOR belongs in that lookup alone: the labels and the fired bits travel with their keys.
+FACE_SWAP_ANCHOR = """    dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)b);
+"""
+FACE_SWAP_ADDITION = """    dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)(g_menu_swap_face ? b ^ 1 : b));   // B_A<->B_B, B_X<->B_Y: Switch positions <-> Xbox positions
 """
 
 # The C side calls applyLayout (the layer visibility pass); the class defines it but its @interface
@@ -164,16 +174,30 @@ void dm_pad_control_set(int control, bool on) {
     menu_save_prefs();
     [g_view applyLayout];
 }
+bool dm_pad_tap(void) { return g_view && [g_view padLayout] == 2; }
+bool dm_pad_tap_offered(void) { return dm_opmode() == 0; }
+void dm_pad_tap_set(bool on) { if (g_view) [g_view setPadLayout:(on ? 2 : 0)]; }
+bool dm_pad_swap_face(void) { menu_load_prefs(); return g_menu_swap_face; }
+void dm_pad_swap_face_set(bool on) {
+    menu_load_prefs();
+    if (g_menu_swap_face == (BOOL)on) return;
+    g_menu_swap_face = on;
+    if (on) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"DmPadSwapFace"];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DmPadSwapFace"];
+    if (g_view) [g_view padEditGeometryChanged];
+}
 bool dm_pad_custom_offered(void) { return dm_pad_edit_offered(); }
 bool dm_pad_custom_changed(void) {
     menu_load_prefs();
+    if (g_menu_swap_face) return YES;
     for (int i = 0; i < 4; i++) if (!g_menu_show[i]) return YES;
     return g_view && [[g_view padEditState] hasEdits];
 }
 void dm_pad_custom_reset(void) {
     menu_load_prefs();
     for (int i = 0; i < 4; i++) g_menu_show[i] = YES;
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DmPadShow"];
+    g_menu_swap_face = NO;
+    for (NSString *k in @[@"DmPadShow", @"DmPadSwapFace"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
     if (g_view) {
         DmPadEditState *state = [g_view padEditState];
         [state resetAll:YES];
@@ -210,10 +234,12 @@ def bridge_editor_api(engine_dir: Path) -> list[str]:
             done.append("DmGamepad_legacy.inc")
         if "dm_pad_custom_reset" not in text:
             # The menu API: the group-toggle state above the class, the two visibility hooks in
-            # applyLayout, the applyLayout declaration for the C callers, then the nine functions.
+            # applyLayout, the diamond swap in facePos, the applyLayout declaration for the C
+            # callers, then the fourteen functions the menu calls.
             for anchor, addition, what in (
                 (MENU_HELPERS_ANCHOR, MENU_HELPERS_ADDITION, "the menu group toggles"),
                 (LAYOUT_HOOK_ANCHOR, LAYOUT_HOOK_ADDITION, "the applyLayout visibility hooks"),
+                (FACE_SWAP_ANCHOR, FACE_SWAP_ADDITION, "the facePos swap-face hook"),
                 (INTERFACE_DECL_ANCHOR, INTERFACE_DECL_ADDITION, "the applyLayout declaration"),
                 (EDIT_API_ANCHOR + EDIT_API_ADDITION, EDIT_API_ANCHOR + EDIT_API_ADDITION + MENU_API_ADDITION, "the menu pad API"),
             ):

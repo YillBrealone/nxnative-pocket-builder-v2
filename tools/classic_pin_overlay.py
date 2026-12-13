@@ -76,6 +76,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_ios_metal_tools(engine))
     written.extend(restore_legacy_resource_audit(engine))
     written.extend(restore_launcher_availability(engine))
+    written.extend(restore_loader_sdk_api(engine))
     written.extend(stamp_chain_headers(engine))
     return written
 
@@ -88,6 +89,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
 _TOOLS_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/ios_metal-tools.patch"
 _AUDIT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-audit-image-reads.patch"
 _LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/launcher-availability.patch"
+_LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-sdk-api.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -158,6 +160,32 @@ def restore_launcher_availability(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target, engine / "dm/ios/Sources/LauncherRow.swift"]
+
+
+def restore_loader_sdk_api(engine: Path) -> list[str]:
+    """Give loader_legacy.inc the SDK queries loader.c keeps for its own branch. Idempotent.
+
+    dm.h declares dm_sdk_modules and dm_sdk_swkbd_workbuf_offset and hle_os.c / hle_swkbd.c /
+    hle_stack_alloc.c call them unconditionally, but loader.c defines them only in the branch the
+    modern host compiles; the 16.1 Metal 3 build compiles loader_legacy.inc, which never had them,
+    so the link failed on two undefined symbols. The patch ports both functions (and the export /
+    work-buffer scans they need) onto the legacy loader's own g_mod table.
+    """
+    target = engine / "dm/host/loader_legacy.inc"
+    if not target.is_file():
+        return []
+    if "dm_sdk_swkbd_workbuf_offset" in target.read_text(encoding="utf-8"):
+        return []
+    if not _LOADER_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_LOADER_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_LOADER_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not port the SDK queries onto the legacy loader: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
 
 
 def stamp_chain_headers(engine: Path) -> list[str]:

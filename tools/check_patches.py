@@ -114,22 +114,35 @@ def check_compat(work: Path) -> list[str]:
                 f"ios_metal.tools() is missing at {classic[:12]} and the overlay did not restore it; "
                 "own_compilers.py would die with AttributeError: module 'ios_metal' has no attribute 'tools'")
     # The graft path (apply_touch_editor's bridge_editor_api) is what the build runs on this pin: the
-    # menu's nine pad functions must land in DmGamepad_legacy.inc or GameMenu.o fails the link with
-    # nine undefined symbols. Run the real apply and read them back.
+    # menu's pad functions must land in DmGamepad_legacy.inc or GameMenu.o fails the link with
+    # undefined dm_pad_* symbols. Run the real apply and read them back.
     applied = _python_tool("apply_touch_editor.py", "--engine-dir", str(engine), "--variant", "auto")
     if applied.returncode != 0:
         raise CheckFailed(f"touch editor did not apply to the compat classic tree:\n"
                           f"{(applied.stderr or applied.stdout).strip()[-1500:]}")
     inc = engine / "dm/ios/Sources/DmGamepad_legacy.inc"
     body = inc.read_text(encoding="utf-8", errors="replace") if inc.is_file() else ""
-    for marker in ("menu_group_on", "menu_hide_key(b)", "void dm_pad_scale_set", "bool dm_pad_custom_offered",
-                   "bool dm_pad_custom_changed", "void dm_pad_custom_reset", "void dm_pad_control_set",
+    for marker in ("menu_group_on", "menu_hide_key(b)", "g_menu_swap_face ? b ^ 1", "void dm_pad_scale_set",
+                   "bool dm_pad_custom_offered", "bool dm_pad_custom_changed", "void dm_pad_custom_reset",
+                   "void dm_pad_control_set", "bool dm_pad_tap(void)", "void dm_pad_tap_set",
+                   "bool dm_pad_swap_face(void)", "void dm_pad_swap_face_set",
                    "- (void)applyLayout;"):
         if marker not in body:
             raise CheckFailed(f"the menu pad API is missing from DmGamepad_legacy.inc ({marker!r}); "
                               "GameMenu.o would fail the link with undefined dm_pad_* symbols")
+    # loader.c keeps dm_sdk_modules / dm_sdk_swkbd_workbuf_offset for its own branch; the legacy
+    # loader needs them too (hle_os.c, hle_swkbd.c and hle_stack_alloc.c call them unconditionally).
+    sys.path.insert(0, str(TOOLS))
+    import classic_pin_overlay
+    classic_pin_overlay.restore_loader_sdk_api(engine)
+    loader = engine / "dm/host/loader_legacy.inc"
+    body = loader.read_text(encoding="utf-8", errors="replace") if loader.is_file() else ""
+    for marker in ("int dm_sdk_modules", "size_t dm_sdk_swkbd_workbuf_offset"):
+        if marker not in body:
+            raise CheckFailed(f"the loader SDK queries are missing from loader_legacy.inc ({marker!r}); "
+                              "hle_os / hle_swkbd / hle_stack_alloc would fail the link")
     return [f"compat: touch editor applies to the classic tree at {classic[:12]}; "
-            f"ios_metal.tools() present; menu pad API lands"]
+            f"ios_metal.tools() present; menu pad API and loader SDK queries land"]
 
 
 def check_nx2apple(work: Path) -> list[str]:
