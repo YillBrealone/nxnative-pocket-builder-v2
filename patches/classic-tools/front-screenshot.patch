@@ -1,14 +1,14 @@
 --- a/dm/ios/Sources/front_ios_legacy.inc
 +++ b/dm/ios/Sources/front_ios_legacy.inc
-@@ -893,3 +893,154 @@ void front_web_attach(UIView *box) {
+@@ -893,3 +893,159 @@ void front_web_attach(UIView *box) {
      if (g_root.game) [v insertSubview:box aboveSubview:g_root.game]; else [v addSubview:box];
  }
  void front_web_detach(UIView *box) { (void)box; }
 +
 +// Pocket Builder: the in-game menu's Take Screenshot row (GameMenu.swift) and the controller Capture
 +// button call front_screenshot_take (front.h), which front_ios.m keeps inside its modern-renderer
-+// branch. Ported as it stands for the 16.1 Metal 3 build: capture the next presented frame
-+// (dm_gfx_capture_next) and save it to Photos (add-only), falling back to Documents/album/.
++// branch. The toasts and the Photos save (add-only, falling back to Documents/album/) are ported
++// as they stand for the 16.1 Metal 3 build.
 +#import <Photos/Photos.h>
 +#import <ImageIO/ImageIO.h>
 +#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -130,28 +130,33 @@
 +    if (st == PHAuthorizationStatusNotDetermined) [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:commit];
 +    else commit(st);
 +}
-+static void shot_capture_cb(void *cgimage, void *ctx) {
-+    uint64_t seq = (uint64_t)(uintptr_t)ctx;
-+    if (!cgimage) {
-+        dispatch_async(dispatch_get_main_queue(), ^{
-+            if (seq == g_shot_seq) shot_toast(@"Screenshot not saved", 0);
-+        });
++// The modern renderer's capture is dm_gfx_capture_next (a clean native-resolution frame straight
++// from the present pass); the Metal 3 backend has no such hook, so this build captures the game
++// view's on-screen contents -- the open menu is not part of that view. The save path is the same.
++static void shot_capture_ui(UIView *game, uint64_t seq) {
++    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
++    fmt.opaque = YES;
++    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:game.bounds.size format:fmt];
++    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
++        (void)ctx; [game drawViewHierarchyInRect:game.bounds afterScreenUpdates:NO];
++    }];
++    CGImageRef cg = img.CGImage;
++    if (!cg) {
++        dispatch_async(dispatch_get_main_queue(), ^{ if (seq == g_shot_seq) shot_toast(@"Screenshot not saved", 0); });
 +        return;
 +    }
-+    CGImageRef img = CGImageRetain((CGImageRef)cgimage);
++    CGImageRetain(cg);
 +    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-+        shot_import_photos(img);
-+        CGImageRelease(img);
++        shot_import_photos(cg);
++        CGImageRelease(cg);
 +    });
 +}
 +void front_screenshot_take(void) {
 +    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ front_screenshot_take(); }); return; }
-+    if (!g_root || !g_layer || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
++    UIView *game = g_root.game;
++    if (!game || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 +    uint64_t seq = ++g_shot_seq;
-+    shot_toast(@"Saving screenshot…", 1);
-+    uint64_t cap = dm_gfx_capture_next(shot_capture_cb, (void *)(uintptr_t)seq);
-+    // Cancel only if no frame presents within 3 s; once grab_capture pops the callback, cancel is a no-op and never races with the Photos permission alert.
-+    if (cap) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-+        dm_gfx_capture_cancel(cap);
-+    });
++    shot_toast(@"Saving screenshot\u2026", 1);
++    if (CGRectIsEmpty(game.bounds)) { shot_toast(@"Screenshot not saved", 0); return; }
++    shot_capture_ui(game, seq);
 +}
