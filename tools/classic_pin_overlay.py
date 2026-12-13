@@ -74,6 +74,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
         written.append(fixture)
 
     written.extend(restore_ios_metal_tools(engine))
+    written.extend(restore_legacy_resource_audit(engine))
     written.extend(stamp_chain_headers(engine))
     return written
 
@@ -84,6 +85,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
 # build dies before xcodebuild with "AttributeError: module 'ios_metal' has no attribute 'tools'".
 # The patch restores tools() to the contract those tests describe.
 _TOOLS_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/ios_metal-tools.patch"
+_AUDIT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-audit-image-reads.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -100,6 +102,32 @@ def restore_ios_metal_tools(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not restore ios_metal.tools() in the classic tree, and the shader step calls it: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_legacy_resource_audit(engine: Path) -> list[str]:
+    """Make prepare_legacy_resources.py read the packed library images. Idempotent.
+
+    dmsh_build.py publishes a finished library as one image (b-<V>.img) and removes the folder, while
+    the legacy companion audit and the export_* tools it calls read plain folder paths: the audit died
+    on FileNotFoundError for b-<V>/_b_build.json. The patch wraps its reads in a folder-first, then
+    image view and keeps its writes in the folder beside the image, where the packer finds the
+    companions.
+    """
+    target = engine / "dm/ios/tools/prepare_legacy_resources.py"
+    if not target.is_file():
+        return []
+    if "class Sources" in target.read_text(encoding="utf-8"):
+        return []
+    if not _AUDIT_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_AUDIT_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_AUDIT_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not make the legacy resource audit read the packed library images: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
