@@ -157,7 +157,7 @@ def restore_launcher_availability(engine: Path) -> list[str]:
             "could not gate the launcher's SwiftUI calls for the classic deployment target: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
-    return [target]
+    return [target, engine / "dm/ios/Sources/LauncherRow.swift"]
 
 
 def stamp_chain_headers(engine: Path) -> list[str]:
