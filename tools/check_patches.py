@@ -137,10 +137,12 @@ def check_compat(work: Path) -> list[str]:
     sys.path.insert(0, str(TOOLS))
     import classic_pin_overlay
     classic_pin_overlay.restore_loader_sdk_api(engine)
+    classic_pin_overlay.restore_loader_mod0_scan(engine)
     classic_pin_overlay.restore_front_screenshot(engine)
     loader = engine / "dm/host/loader_legacy.inc"
     body = loader.read_text(encoding="utf-8", errors="replace") if loader.is_file() else ""
-    for marker in ("int dm_sdk_modules", "size_t dm_sdk_swkbd_workbuf_offset", "void *guest_next_sym"):
+    for marker in ("int dm_sdk_modules", "size_t dm_sdk_swkbd_workbuf_offset", "void *guest_next_sym",
+                   "found MOD0 at", "MOD0 dynamic offset out of range"):
         if marker not in body:
             raise CheckFailed(f"the loader SDK queries are missing from loader_legacy.inc ({marker!r}); "
                               "hle_os / hle_swkbd / hle_stack_alloc / hle_ro would fail the link")
