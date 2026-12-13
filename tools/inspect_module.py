@@ -122,6 +122,8 @@ def main() -> int:
     out(f'## module {args.name} ({args.src}, {len(raw)} bytes)')
     if raw[:4] == b'NSO0':
         mod = nso.load(raw, args.src)
+        m0v = struct.unpack_from('<I', mod.image, 4)[0]
+        out(f'-- text_end {mod.text_end:#x}; +4 names {m0v:#x} ({"inside text" if m0v < mod.text_end else "at or past text_end"})')
         walk(bytes(mod.image), md, f'{args.name} as loaded (before rewrite)', out)
         find_b_runs(bytes(mod.image), f'{args.name} as loaded')
         import nso_code
