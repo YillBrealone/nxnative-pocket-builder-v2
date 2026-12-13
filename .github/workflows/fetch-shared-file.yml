@@ -9,6 +9,9 @@ name: Fetch a shared file (browser diagnostics)
 # It only reads: it never rebuilds, and it never writes to the repository.
 
 on:
+  push:
+    paths:
+      - ".fetch-shared-file.trigger"
   workflow_dispatch:
     inputs:
       file_ids:
@@ -40,10 +43,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Drive a browser through the host's own page
+      - name: Read the trigger file
         shell: bash
         env:
-          FILE_IDS: ${{ inputs.file_ids }}
+          IN_IDS: ${{ inputs.file_ids }}
+          IN_PATTERN: ${{ inputs.pattern }}
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_HEAD: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          ids="${IN_IDS:-}"; pattern="${IN_PATTERN:-}"; limit="${IN_LIMIT:-}"; head="${IN_HEAD:-}"
+          if [ -f .fetch-shared-file.trigger ]; then
+            . ./.fetch-shared-file.trigger
+            ids="${ids:-${FILE_IDS:-}}"; pattern="${pattern:-${PATTERN:-}}"
+            limit="${limit:-${LIMIT:-}}"; head="${head:-${HEAD:-}}"
+          fi
+          {
+            echo "FILE_IDS=${ids}"
+            echo "PATTERN=${pattern:-\[RED\]|error|fail|fault|crash|panic|abort|assert|boot|profile|entry|GPU|Metal|MDIE|SIG|exception|watchdog|timeout|kill}"
+            echo "LIMIT=${limit:-80}"
+            echo "HEAD=${head:-80}"
+          } >> "$GITHUB_ENV"
+
+      - name: Drive a browser through the host's own page
+        shell: bash
         run: |
           set -uo pipefail
           set +e
@@ -103,10 +126,6 @@ jobs:
 
       - name: Report the logs' lines
         shell: bash
-        env:
-          PATTERN: ${{ inputs.pattern }}
-          LIMIT: ${{ inputs.limit }}
-          HEAD: ${{ inputs.head }}
         run: |
           set -uo pipefail
           set +e
