@@ -573,6 +573,48 @@ jobs:
         run: |
           python pb-v2/tools/ci_helpers.py upload-gofile --file "$RUNNER_TEMP/$IPA_FILENAME" --label "IPA"
 
+      - name: "Debug: inspect built module artifacts (sdk)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          PS="$(find "$RUNNER_TEMP" -name 'patched_sdk.bin' -print -quit 2>/dev/null || true)"
+          APP="$(find "$RUNNER_TEMP" -path '*DmIOS.app/DmIOS' -type f -print -quit 2>/dev/null || true)"
+          echo "patched_sdk.bin: ${PS:-none}"
+          echo "app binary: ${APP:-none}"
+          {
+            echo "== staged rewriter output =="
+            if [[ -n "$PS" ]]; then python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in "$PS"; else echo "(missing)"; fi
+            if [[ -n "$APP" ]]; then
+              echo "== app binary: __dmsdkimg section =="
+              OFF=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
+              SIZE=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && / size/{print $2; exit}')
+              echo "section offset $OFF size $SIZE"
+              if [[ -n "$OFF" && -n "$SIZE" ]]; then
+                dd if="$APP" of=/tmp/sdk_sect.bin bs=1 skip=$((OFF)) count=$((SIZE)) 2>/dev/null
+                python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in /tmp/sdk_sect.bin
+              fi
+              echo "== app binary whole-file run search =="
+              APPBIN="$APP" python3 - << 'PYEOF'
+          import struct
+          buf = open(__import__('os').environ.get('APPBIN', ''), 'rb').read()
+          hits = []
+          for o in range(0, len(buf) - 32, 4):
+              w = [struct.unpack_from('<I', buf, o + 4 * i)[0] for i in range(8)]
+              if all((x >> 26) == 5 for x in w) and all(w[i + 1] - w[i] == 7 for i in range(7)):
+                  hits.append(o)
+          print('stride-7 B runs at:', ', '.join(hex(o) for o in hits[:20]) if hits else 'none')
+          PYEOF
+            fi
+          } > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            echo "::notice title=module debug artifacts::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+          done
+          true
+
       - name: Upload IPA artifact
         if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
         continue-on-error: true
