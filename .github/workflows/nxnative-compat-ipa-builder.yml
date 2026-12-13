@@ -590,11 +590,16 @@ jobs:
               [ -f "$SF" ] || continue
               echo "--- $SF"
               head -30 "$SF"
-            done < <(find "$RUNNER_TEMP" -name '*.s' 2>/dev/null | head -3)
-            echo "== provisional profile patches =="
-            PF="$(find "$RUNNER_TEMP" -path '*profile*0100B5B01AC50000*patches.py' -print -quit 2>/dev/null || true)"
-            echo "profile file: ${PF:-none}"
-            if [[ -n "$PF" ]]; then head -40 "$PF"; fi
+            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" -iname 'embed.s' 2>/dev/null | head -3)
+            echo "== fixups / changed / cuts for sdk =="
+            BD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build"
+            FX="$(find "$BD" -name 'sdk.fixups.tsv' -print -quit 2>/dev/null || true)"
+            echo "fixups: ${FX:-none}"
+            if [[ -n "$FX" ]]; then head -12 "$FX"; fi
+            CH="$(find "$BD" -name 'sdk.changed.tsv' -print -quit 2>/dev/null || true)"
+            if [[ -n "$CH" ]]; then echo "changed rows below 0x1000:"; awk -F '\t' 'NR==1 || $1+0 < 4096' "$CH" | head -12; fi
+            CT="$(find "$BD" -name 'sdk.cuts.tsv' -print -quit 2>/dev/null || true)"
+            if [[ -n "$CT" ]]; then echo "cuts:"; head -6 "$CT"; fi
             echo "== app binary: __dmsdkimg section =="
             IPA="$(ls "$RUNNER_TEMP"/*.ipa 2>/dev/null | head -1)"
             if [[ -n "$IPA" ]]; then
@@ -609,6 +614,10 @@ jobs:
                 if [[ -n "$OFF" && -n "$SIZE" ]]; then
                   dd if="$APP" of=/tmp/sdk_sect.bin bs=1 skip=$((OFF)) count=$((SIZE)) 2>/dev/null
                   head -c 32 /tmp/sdk_sect.bin | xxd
+                  echo "bytes at section +0x4000:"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=16384 count=32 2>/dev/null | xxd
+                  echo "bytes at section +0x66301c (real MOD0 spot):"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=$((0x66301c)) count=16 2>/dev/null | xxd
                   python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in /tmp/sdk_sect.bin 2>&1 | head -30
                 fi
               fi
