@@ -118,11 +118,13 @@ jobs:
               try {
                 await grab(id);
               } catch (e) {
-                console.log('::error title=fetched::' + id + ': ' + e.message);
+                const msg = String((e && e.message) || e).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+                console.log('::error title=fetched::' + id + ': ' + msg);
               }
             }
           })();
           JS
+          cp /tmp/npm.log /tmp/pwi.log . 2>/dev/null || true
           echo "downloaded: $(ls -la shared/ | tail -n +2 | wc -l | tr -d ' ') file(s)"
 
       - name: Report the logs' lines
@@ -171,5 +173,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: shared-files
-          path: shared/
+          path: |
+            shared/
+            npm.log
+            pwi.log
           if-no-files-found: ignore
