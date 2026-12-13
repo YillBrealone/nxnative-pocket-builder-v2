@@ -200,6 +200,15 @@ jobs:
           EOF
           {
             xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -c t.S -o t.o 2>&1 | head -5
+            cat > m.c <<'EOF'
+          int dm_probe_mark = 1;
+          EOF
+            xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -dynamiclib m.c t.o -Wl,-segprot,__TEXT,rwx,rx -Wl,-segprot,__DMTESTW,rw,rw -o t.dylib 2>&1 | head -5
+            echo "== t.dylib __dmTESTimg =="
+            DOFF=$(otool -l t.dylib | awk '/sectname __dmTESTimg/{f=1} f && /offset/{print $2; exit}')
+            DSIZE=$(otool -l t.dylib | awk '/sectname __dmTESTimg/{f=1} f && / size/{print $2; exit}')
+            echo "dylib section offset $DOFF size $DSIZE"
+            dd if=t.dylib bs=1 skip=$((DOFF)) count=32 2>/dev/null | xxd
             echo "== t.o sections =="
             otool -l t.o | awk '/sectname/{s=$2} /addr|size|offset/{print s, $0}' | head -12
             echo "== first 32 of __dmTESTimg =="
