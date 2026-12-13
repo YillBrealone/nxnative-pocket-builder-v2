@@ -578,10 +578,20 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          PS="$(find "$RUNNER_TEMP" -name 'patched_sdk.bin' -print -quit 2>/dev/null || true)"
-          APP="$(find "$RUNNER_TEMP" -path '*DmIOS.app/DmIOS' -type f -print -quit 2>/dev/null || true)"
-          echo "patched_sdk.bin: ${PS:-none}"
-          echo "app binary: ${APP:-none}"
+          BD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build"
+          echo "build dir: $BD"
+          ls "$BD" 2>/dev/null | head -8
+          PS="$(find "$BD" -name 'sdk.patched.bin' -print -quit 2>/dev/null || true)"
+          echo "sdk.patched.bin: ${PS:-none}"
+          IPA="$(ls "$RUNNER_TEMP"/*.ipa 2>/dev/null | head -1)"
+          echo "ipa: ${IPA:-none}"
+          APP=""
+          if [[ -n "$IPA" ]]; then
+            rm -rf /tmp/ipa_x && mkdir -p /tmp/ipa_x
+            unzip -o -q "$IPA" 'Payload/*.app/*' -d /tmp/ipa_x 2>/dev/null || true
+            APP="$(find /tmp/ipa_x -type f -path '*.app/*' -size +1M -print -quit 2>/dev/null || true)"
+            echo "app binary: ${APP:-none}"
+          fi
           {
             echo "== staged rewriter output =="
             if [[ -n "$PS" ]]; then python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in "$PS"; else echo "(missing)"; fi

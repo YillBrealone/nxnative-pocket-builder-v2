@@ -1,0 +1,7 @@
+total: 5
+===== 0 module debug artifacts
+== staged rewriter output ==^A(missing)^A
+===== 1 module debug
+no ExeFS with subsdk0 found under GameFiles
+===== 2 module debug
+no ExeFS with sdk found under GameFiles
