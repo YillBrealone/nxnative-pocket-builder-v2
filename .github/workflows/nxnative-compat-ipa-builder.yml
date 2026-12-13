@@ -583,7 +583,7 @@ jobs:
             PS="$(find "$BD" -name 'sdk.patched.bin' -print -quit 2>/dev/null || true)"
             echo "staged bin now: ${PS:-none}"
             if [[ -n "$PS" ]]; then shasum "$PS"; head -c 32 "$PS" | xxd; fi
-            echo "== embed.S.o hunt =="
+            echo "== embed.S.o hunt (incl. home) =="
             while IFS= read -r O; do
               [ -f "$O" ] || continue
               echo "--- $O"
@@ -593,7 +593,12 @@ jobs:
               if [[ -n "$OFF" && -n "$SIZE" ]]; then
                 dd if="$O" bs=1 skip=$((OFF)) count=32 2>/dev/null | xxd
               fi
-            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" -iname 'embed*s*.o' 2>/dev/null | head -3)
+            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$HOME" -iname '*embed*.o' 2>/dev/null | head -3)
+            echo "== mtimes =="
+            for F in "$PS" "$RUNNER_TEMP/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S"; do
+              [ -f "$F" ] && stat -f '%m %z %N' "$F"
+            done
+            find "$HOME" -iname '*embed*.o' -exec stat -f '%m %z %N' {} + 2>/dev/null | head -3
             echo "== gates/obs tables =="
             for T in gates obs; do
               GT="$(find "$BD" -name "sdk.$T.tsv" -print -quit 2>/dev/null || true)"
@@ -659,6 +664,8 @@ jobs:
                   dd if=/tmp/sdk_sect.bin bs=1 skip=16384 count=32 2>/dev/null | xxd
                   echo "bytes at section +0x66301c (real MOD0 spot):"
                   dd if=/tmp/sdk_sect.bin bs=1 skip=$((0x66301c)) count=16 2>/dev/null | xxd
+                  echo "bytes at section +0x80..+0x280 (rest of the run page):"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=128 count=512 2>/dev/null | xxd | head -18
                   python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in /tmp/sdk_sect.bin 2>&1 | head -30
                 fi
               fi
