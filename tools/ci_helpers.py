@@ -683,7 +683,15 @@ def cmd_redact_logs(_: argparse.Namespace) -> None:
 
     count = 0
     if game_dir.is_dir():
-        folders = list(game_dir.glob("*_build/logs")) + list(game_dir.glob("*_survey")) + list(game_dir.glob("**/legacy-resource-audit.json"))
+        # The xcodebuild logs live outside logs/ (build/ios/pkg/build.log): they carry every Swift
+        # and resource error of the app step, which the annotations only show the first lines of.
+        folders = (
+            list(game_dir.glob("*_build/logs"))
+            + list(game_dir.glob("*_survey"))
+            + list(game_dir.glob("**/legacy-resource-audit.json"))
+            + list(game_dir.glob("*_build/ipa/build/ios/pkg/build.log"))
+            + list(game_dir.glob("*_build/ipa/build/ios/build.log"))
+        )
         seen_files: set[Path] = set()
         for entry in folders:
             candidates = [entry] if entry.is_file() else list(entry.rglob("*")) if entry.is_dir() else []
