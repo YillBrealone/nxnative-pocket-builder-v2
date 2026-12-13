@@ -78,6 +78,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_launcher_availability(engine))
     written.extend(restore_loader_sdk_api(engine))
     written.extend(restore_loader_mod0_scan(engine))
+    written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
     return written
@@ -94,6 +95,7 @@ _LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/l
 _LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-sdk-api.patch"
 _SHOT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/front-screenshot.patch"
 _MOD0_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-mod0-scan.patch"
+_HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -217,6 +219,37 @@ def restore_loader_mod0_scan(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
+
+
+def restore_rewriter_header_guard(engine: Path) -> list[str]:
+    """Keep the module header words out of the rewriter's code scans, and check them
+    at the end. Idempotent.
+
+    parse_dynamic reads the entry word, the MOD0 pointer at +4 and the header and
+    dynamic table they name. nso_code.data_blocks only kept code scans off an NRO0
+    header: when a module's MOD0 header sits in text (Lucky Tower Ultimate's sdk has
+    it next to the entry), the scan read its words as instructions and a site replaced
+    them, so the shipped module had no MOD0 left anywhere and died in parse_dynamic
+    at boot. The patch extends the same protection to NSO heads and makes patch_nso.py
+    fail the build if any pass rewrote those words.
+    """
+    nso_code = engine / "dm/tools/nso_code.py"
+    patch_nso = engine / "dm/tools/patch_nso.py"
+    if not nso_code.is_file() or not patch_nso.is_file():
+        return []
+    if ("road map (parse_dynamic)" in nso_code.read_text(encoding="utf-8")
+            and "CONV_OK" in patch_nso.read_text(encoding="utf-8")):
+        return []
+    if not _HEADER_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_HEADER_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_HEADER_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not guard the module header in the classic tree: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [nso_code, patch_nso]
 
 
 def restore_front_screenshot(engine: Path) -> list[str]:

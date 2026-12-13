@@ -138,6 +138,7 @@ def check_compat(work: Path) -> list[str]:
     import classic_pin_overlay
     classic_pin_overlay.restore_loader_sdk_api(engine)
     classic_pin_overlay.restore_loader_mod0_scan(engine)
+    classic_pin_overlay.restore_rewriter_header_guard(engine)
     classic_pin_overlay.restore_front_screenshot(engine)
     loader = engine / "dm/host/loader_legacy.inc"
     body = loader.read_text(encoding="utf-8", errors="replace") if loader.is_file() else ""
@@ -146,6 +147,18 @@ def check_compat(work: Path) -> list[str]:
         if marker not in body:
             raise CheckFailed(f"the loader SDK queries are missing from loader_legacy.inc ({marker!r}); "
                               "hle_os / hle_swkbd / hle_stack_alloc / hle_ro would fail the link")
+    nso_code = engine / "dm/tools/nso_code.py"
+    body = nso_code.read_text(encoding="utf-8", errors="replace") if nso_code.is_file() else ""
+    for marker in ("road map (parse_dynamic)",):
+        if marker not in body:
+            raise CheckFailed(f"the module header guard is missing from nso_code.data_blocks ({marker!r}); "
+                              "a code scan could rewrite a module's MOD0 words and the game would die in parse_dynamic at boot")
+    patch_nso = engine / "dm/tools/patch_nso.py"
+    body = patch_nso.read_text(encoding="utf-8", errors="replace") if patch_nso.is_file() else ""
+    for marker in ("CONV_OK", "the MOD0 header at"):
+        if marker not in body:
+            raise CheckFailed(f"the header checks are missing from patch_nso.py ({marker!r}); "
+                              "a rewrite that clobbers +4 or the MOD0 header would ship silently")
     front = engine / "dm/ios/Sources/front_ios_legacy.inc"
     body = front.read_text(encoding="utf-8", errors="replace") if front.is_file() else ""
     for marker in ("void front_screenshot_take(void)", "shot_import_photos"):
