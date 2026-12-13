@@ -99,6 +99,8 @@ def main() -> int:
         lines.append(s)
 
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    nc_src = open(os.path.join(repo, 'dm', 'tools', 'nso_code.py'), encoding='utf-8').read()
+    out(f'-- engine nso_code.py has header guard: {"road map (parse_dynamic)" in nc_src}')
 
 
     def find_b_runs(buf: bytes, label: str) -> None:
@@ -122,6 +124,9 @@ def main() -> int:
         mod = nso.load(raw, args.src)
         walk(bytes(mod.image), md, f'{args.name} as loaded (before rewrite)', out)
         find_b_runs(bytes(mod.image), f'{args.name} as loaded')
+        import nso_code
+        blocks = nso_code.data_blocks(mod.image, mod.text_end, md)
+        out(f'-- nso_code.data_blocks: ' + ', '.join(f'{s:#x}..{e:#x}' for s, e in blocks))
     else:
         walk(raw, md, f'{args.name} raw bytes', out)
         find_b_runs(raw, f'{args.name} raw')
