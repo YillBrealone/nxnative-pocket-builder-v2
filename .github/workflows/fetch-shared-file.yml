@@ -70,10 +70,10 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          npm i --no-save playwright >/dev/null 2>&1
-          npx playwright install chromium --with-deps >/dev/null 2>&1
+          npm i --no-save playwright > /tmp/npm.log 2>&1 || echo "::error title=fetched::npm i exited $? $(tail -c 200 /tmp/npm.log | tr '\n' ' ')"
+          npx playwright install chromium --with-deps > /tmp/pwi.log 2>&1 || echo "::error title=fetched::install exited $? $(tail -c 200 /tmp/pwi.log | tr '\n' ' ')"
           mkdir -p shared
-          node <<'JS'
+          node <<'JS' || echo "::error title=fetched::node exited $?"
           const { chromium } = require('playwright');
           const fs = require('fs');
           const path = require('path');
@@ -113,6 +113,7 @@ jobs:
           }
 
           (async () => {
+            console.log('::notice title=fetched::node started');
             for (const id of process.env.FILE_IDS.split(/[\s,]+/).filter(Boolean)) {
               try {
                 await grab(id);
