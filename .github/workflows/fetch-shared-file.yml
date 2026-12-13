@@ -43,6 +43,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
       - name: Read the trigger file
         shell: bash
         env:
@@ -64,6 +67,7 @@ jobs:
             echo "LIMIT=${limit:-80}"
             echo "HEAD=${head:-80}"
           } >> "$GITHUB_ENV"
+          [ -n "${ids}" ] || echo "::error title=fetched::no file ids to fetch"
 
       - name: Drive a browser through the host's own page
         shell: bash
