@@ -622,7 +622,13 @@ jobs:
           mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
           for part in parts/report.part.??; do
             [ -f "$part" ] || continue
-            echo "::notice title=module debug artifacts::$(sed -e 's/%/%25/g' -e 's/\\r/%0D/g' "$part" | tr '\\n' '\\001' | sed 's/\\001/%0A/g')" || true
+            python3 - "$part" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1]).read().replace('\r', '')
+          enc = data.replace('%', '%25').replace('\n', '%0A')
+          print("::notice title=module debug artifacts::" + enc)
+          PYEOF
+            true
           done
           true
 
