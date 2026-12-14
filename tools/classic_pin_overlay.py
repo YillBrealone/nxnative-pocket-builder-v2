@@ -82,6 +82,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_loader_force_dedupe(engine))
     written.extend(restore_hle_legacy_err_dedupe(engine))
     written.extend(restore_shader_image_stamp(engine))
+    written.extend(restore_legacy_typed_output(engine))
     written.extend(restore_legacy_companion_maps(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
@@ -104,6 +105,7 @@ _SLIDE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/load
 _FORCE_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-force-dedupe.patch"
 _ERR_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/hle-legacy-err-dedupe.patch"
 _SHADER_STAMP_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-shader-image-stamp.patch"
+_TYPED_OUTPUT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-typed-output-side-lib.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
@@ -281,6 +283,34 @@ def restore_shader_image_stamp(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target, engine / "dm/gfx/nvn/nvn_shader_image.h"]
+
+
+def restore_legacy_typed_output(engine: Path) -> list[str]:
+    """Take the fragment's typed-output entry from its side library <key>_bx.
+
+    dmsh_build.py cuts main0_u (the unsigned-integer output entry) into the side
+    library <key>_bx.metallib, and the modern host reads it from there when the
+    reflection carries entry_u_side. The legacy host only ever looked in the base
+    <key>_b library, reported 'integer-output entry main0_u unavailable', and drew
+    every all-uint pipeline with the float entry -- whose mismatched output typing
+    faulted the GPU at the first real passes (page fault, then every command
+    buffer ignored: a dead screen with the game and music running). Idempotent.
+    """
+    target = engine / "dm/gfx/nvn/legacy/nvn_mtl_legacy.inc"
+    if not target.is_file():
+        return []
+    if "taken from its side library" in target.read_text(encoding="utf-8"):
+        return []
+    if not _TYPED_OUTPUT_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_TYPED_OUTPUT_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_TYPED_OUTPUT_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not teach the legacy loader the typed-output side library: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
 
 
 # The legacy GPU companions (nonpoint-v1, atomic-v1 and friends) are real folders that

@@ -1,0 +1,25 @@
+diff --git a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
+index b5897fae4..10fd57cae 100644
+--- a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
++++ b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
+@@ -4119,6 +4119,20 @@ static NvShader *shader_load(NSString *pc, int stage) {
+             o->fn_u = [lib newFunctionWithName:j[@"entry_u"]];
+             if (o->fn_u.functionConstantsDictionary.count)
+                 o->fn_u = [lib newFunctionWithName:j[@"entry_u"] constantValues:[MTLFunctionConstantValues new] error:&e];
++            // The typed-output entry is cut into the side library <key>_bx (dmsh_build.py ps_libraries;
++            // the modern host takes it from there when the reflection says entry_u_side). The base
++            // library holds the float entry alone, so without this lookup a pipeline whose targets are
++            // all unsigned integers draws with the wrong output typing.
++            if (!o->fn_u && [j[@"entry_u_side"] boolValue]) {
++                NSString *xp = [NSString stringWithFormat:@"%@/%.*s_bx.metallib", g_msl_dir,
++                                (int)(pc.length > 2 ? pc.length - 2 : 0), pc.UTF8String];
++                NSError *xe = nil;
++                id<MTLLibrary> xlib = lib_from_file(xp, &xe);
++                o->fn_u = [xlib newFunctionWithName:j[@"entry_u"]];
++                if (o->fn_u && o->fn_u.functionConstantsDictionary.count)
++                    o->fn_u = [xlib newFunctionWithName:j[@"entry_u"] constantValues:[MTLFunctionConstantValues new] error:&xe];
++                if (o->fn_u) MLOG("Shader %s typed-output entry %s taken from its side library", pc.UTF8String, [j[@"entry_u"] UTF8String]);
++            }
+             if (!o->fn_u) MLOG("[RED] Shader %s integer-output entry %s unavailable: %s", pc.UTF8String,
+                                [j[@"entry_u"] UTF8String], e.localizedDescription.UTF8String ?: "function missing");
+         }
