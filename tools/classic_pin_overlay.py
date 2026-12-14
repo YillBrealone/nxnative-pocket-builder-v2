@@ -82,6 +82,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_loader_force_dedupe(engine))
     written.extend(restore_hle_legacy_err_dedupe(engine))
     written.extend(restore_shader_image_stamp(engine))
+    written.extend(restore_legacy_companion_maps(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
@@ -280,6 +281,66 @@ def restore_shader_image_stamp(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target, engine / "dm/gfx/nvn/nvn_shader_image.h"]
+
+
+# The legacy GPU companions (nonpoint-v1, atomic-v1 and friends) are real folders that
+# dm/ios/tools/prepare_legacy_resources.py exports beside the packed shader library folder,
+# and the runtime reads them as plain files (nvn_mtl_legacy.inc: nonpoint_vertex and the
+# atomic/layered/zero-image readers). The library itself ships as the single file
+# b-<chain>.img, whose pack_ipa.py map (library_map) drops any loose folder beside the
+# image -- so the companions never reached the app and every triangle pipeline failed with
+# "Missing or mismatched non-point source": the game ran (music) but drew nothing.
+# Each companion folder is now mapped into the app beside the image (the guard keeps the
+# mapping out of builds that shipped the library as one folder). Idempotent.
+_COMPANION_DIRS = (
+    "atomic-v1", "fragment-image-v1", "guarded-index-v1", "layered-v1",
+    "min-reduction-v1", "nonpoint-v1", "sampler-limit-v1", "zero-image-v1",
+)
+_MSL_MAP_ANCHOR = 'if [ "$MSLDIR" != none ]; then MAPS+=("$P/msl/$MSLDIR=$MSL_IOS/$MSLDIR"); fi'
+_MSL_MAP_PROG_ANCHOR = ('    if [ "$MSLDIR" != none ]; then '
+                        'MAPS+=("$P/msl/p$PN/$MSLDIR=$MSL_IOS/$MSLDIR"); fi')
+
+
+def _companion_map_lines(prefix: str) -> str:
+    dirs = " ".join(_COMPANION_DIRS)
+    return (
+        "\n# The legacy GPU companions (nonpoint-v1 and friends) are real folders beside the\n"
+        "# shader image (dm/ios/tools/prepare_legacy_resources.py exports them there): the\n"
+        "# runtime reads them as plain files (nvn_mtl_legacy.inc), so each is mapped into the\n"
+        "# app beside the image that pack_ipa.py's library_map would otherwise ship alone.\n"
+        f"for d in {dirs}; do\n"
+        f'  if [ -d "$MSL_IOS/$MSLDIR/$d" ]; then MAPS+=("{prefix}/$d=$MSL_IOS/$MSLDIR/$d"); fi\n'
+        "done"
+    )
+
+
+def restore_legacy_companion_maps(engine: Path) -> list[str]:
+    """Map the legacy GPU companion folders into the app beside the shader image.
+
+    pack_ipa.py's library_map ships an img-backed shader library as just b-<chain>.img and
+    drops the loose nonpoint-v1/ and sibling folders beside it, so the runtime could not
+    build any non-point vertex variant and every triangle pipeline was rejected (black
+    screen with music). This maps each companion folder that exists beside the library
+    into the app at msl/b-<chain>/<kind>-v1, exactly where the runtime reads it. The guard
+    leaves img-less folder libraries alone (their library map already carries the folders).
+    Idempotent.
+    """
+    target = engine / "dm/ios/tools/build_ipa.sh"
+    if not target.is_file():
+        return []
+    text = target.read_text(encoding="utf-8")
+    if "The legacy GPU companions" in text:
+        return []
+    for anchor, prefix in ((_MSL_MAP_ANCHOR, "$P/msl/$MSLDIR"),
+                           (_MSL_MAP_PROG_ANCHOR, "$P/msl/p$PN/$MSLDIR")):
+        if text.count(anchor) != 1:
+            raise OverlayError(
+                f"the shader library mapping moved in {target}: expected one occurrence of "
+                f"{anchor!r}, found {text.count(anchor)}"
+            )
+        text = text.replace(anchor, anchor + _companion_map_lines(prefix), 1)
+    target.write_text(text, encoding="utf-8")
+    return [target]
 
 
 def restore_loader_force_dedupe(engine: Path) -> list[str]:
