@@ -288,15 +288,26 @@ def restore_shader_image_stamp(engine: Path) -> list[str]:
 
 
 def restore_legacy_typed_output(engine: Path) -> list[str]:
-    """Take the fragment's typed-output entry from its side library <key>_bx.
+    """Take the fragment's typed-output entry from its side library <key>_bx,
+    and specialize it per pipeline the way the modern renderer does.
 
-    dmsh_build.py cuts main0_u (the unsigned-integer output entry) into the side
+    dmsh_build.py cuts main0_u (the typed-integer output entry) into the side
     library <key>_bx.metallib, and the modern host reads it from there when the
     reflection carries entry_u_side. The legacy host only ever looked in the base
     <key>_b library, reported 'integer-output entry main0_u unavailable', and drew
-    every all-uint pipeline with the float entry -- whose mismatched output typing
-    faulted the GPU at the first real passes (page fault, then every command
-    buffer ignored: a dead screen with the game and music running). Idempotent.
+    every integer-target pipeline with the float entry -- whose mismatched output
+    typing faulted the GPU at the first real passes (page fault, then every command
+    buffer ignored: a dead screen with the game and music running).
+
+    Even once found, main0_u's colour outputs are gated on function constants
+    (dmsh_entry.py fs_uint: DMSH_UINT_FC + n / DMSH_SINT_FC + n), so the
+    specialization must name the pipeline's target classes: the all-default
+    specialization the loader starts from makes every output float again. The
+    patch ports the modern host's pso_cls_cfmt / typed_fn (nvn_mtl.m): the PSO
+    compares each attachment's class with what main0 declares (the reflection's
+    float_colors / uint_colors / sint_colors), and on a mismatch takes main0_u
+    specialized for those classes, stripping a depth output for a pass with no
+    depth attachment. Idempotent.
     """
     target = engine / "dm/gfx/nvn/legacy/nvn_mtl_legacy.inc"
     if not target.is_file():

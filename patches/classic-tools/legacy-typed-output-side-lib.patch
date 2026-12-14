@@ -1,8 +1,38 @@
+diff --git a/dm/gfx/nvn/legacy/dmsh_abi.h b/dm/gfx/nvn/legacy/dmsh_abi.h
+index c439250ff..57eb35180 100644
+--- a/dm/gfx/nvn/legacy/dmsh_abi.h
++++ b/dm/gfx/nvn/legacy/dmsh_abi.h
+@@ -95,3 +95,15 @@
+ #define DMSH_LOGIC_BUFFER 29
+ // Its function constants: bool, colour target n is attached (the variant reads it only then), at this index + n (nvn_mtl.m lo_fn specializes the entry point per pass's targets)
+ #define DMSH_LOGIC_FC 200
++
++// The typed-output entry point's function constants (dm/gfx/tools/dmsh_entry.py fs_uint): bool, colour output n goes to an unsigned (DMSH_UINT_FC + n) or a signed (DMSH_SINT_FC + n)
++// integer target: main0_u returns that output as the integer vector of the same bits, and as a float where neither is set; bool, the alpha test runs (DMSH_TYPED_ALPHA_FC: its state at
++// DMSH_ALPHA_BUFFER, dmsh_alpha.py), the logic operation (DMSH_TYPED_LOGIC_FC: its state at DMSH_LOGIC_BUFFER, the targets it reads by DMSH_LOGIC_FC + n, dmsh_logic.py), dual-source
++// blending (DMSH_TYPED_DUAL_FC: colour output 1 returned as [[color(0), index(1)]], outputs 1..7 absent), and depth output (DMSH_TYPED_DEPTH_FC: true keeps [[depth(...)]], false omits
++// it so classic MTLDevice pipelines can draw a depth-writing fragment shader into a pass with no depth attachment)
++#define DMSH_UINT_FC 208
++#define DMSH_SINT_FC 224
++#define DMSH_TYPED_ALPHA_FC 232
++#define DMSH_TYPED_LOGIC_FC 233
++#define DMSH_TYPED_DUAL_FC 234
++#define DMSH_TYPED_DEPTH_FC 235
 diff --git a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
-index b5897fae4..10fd57cae 100644
+index b5897fae4..d3e6ac73a 100644
 --- a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
 +++ b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
-@@ -4119,6 +4119,20 @@ static NvShader *shader_load(NSString *pc, int stage) {
+@@ -3884,7 +3884,8 @@ static void shmap_load(void) {
+     int min_reduction_bound, min_reduction_sid, min_reduction_tid, min_reduction_pso_failed;
+     // The argument buffer encoded last time
+     id<MTLBuffer> ab_buf; uint64_t ab_gpu; size_t ab_off; uint64_t ab_pass; uint32_t ab_binst;   // ab_pass: serial of the render pass that encoded this argument block - reused only within the same pass (the arena holding a block from another pass / another submission may already have been reclaimed and rewritten)
+-    id<MTLLibrary> bflib; int bflib_tried; NSMutableDictionary<NSString *, id<MTLFunction>> *bffn; } @end   // bflib: readable-tile version <key>_bf (merge B step 2)
++    id<MTLLibrary> bflib; int bflib_tried; NSMutableDictionary<NSString *, id<MTLFunction>> *bffn;
++    NSString *u_name; id<MTLLibrary> ulib; int ulib_state; NSMutableDictionary *typed_cache; } @end   // bflib: readable-tile version <key>_bf (merge B step 2); u_name / ulib / typed_cache: the typed-output entry point, its library and its specializations per pipeline (legacy_typed_fn)
+ @implementation NvShader @end
+ #include "nvn_pso_skey.h"
+ @interface NvProg : NSObject { @public NvShader *sh[6]; NSString *missing[6]; } @end
+@@ -4119,6 +4120,22 @@ static NvShader *shader_load(NSString *pc, int stage) {
              o->fn_u = [lib newFunctionWithName:j[@"entry_u"]];
              if (o->fn_u.functionConstantsDictionary.count)
                  o->fn_u = [lib newFunctionWithName:j[@"entry_u"] constantValues:[MTLFunctionConstantValues new] error:&e];
@@ -18,8 +48,132 @@ index b5897fae4..10fd57cae 100644
 +                o->fn_u = [xlib newFunctionWithName:j[@"entry_u"]];
 +                if (o->fn_u && o->fn_u.functionConstantsDictionary.count)
 +                    o->fn_u = [xlib newFunctionWithName:j[@"entry_u"] constantValues:[MTLFunctionConstantValues new] error:&xe];
-+                if (o->fn_u) MLOG("Shader %s typed-output entry %s taken from its side library", pc.UTF8String, [j[@"entry_u"] UTF8String]);
++                if (o->fn_u) { o->ulib = xlib; o->ulib_state = 1; MLOG("Shader %s typed-output entry %s taken from its side library", pc.UTF8String, [j[@"entry_u"] UTF8String]); }
 +            }
++            o->u_name = j[@"entry_u"];
++            if (o->fn_u && !o->ulib_state) { o->ulib = lib; o->ulib_state = 1; }
              if (!o->fn_u) MLOG("[RED] Shader %s integer-output entry %s unavailable: %s", pc.UTF8String,
                                 [j[@"entry_u"] UTF8String], e.localizedDescription.UTF8String ?: "function missing");
          }
+@@ -4913,21 +4930,6 @@ static int hilite_index(NvShader *fs) {
+     return -1;
+ }
+ static int pf_int_kind(MTLPixelFormat f);
+-// The translator packages an unsigned-integer fragment entry alongside main0.
+-// Use it only when every attachment written by this fragment is an unsigned
+-// integer target. In a merged pass, the key maps physical slots to the
+-// fragment's logical output locations.
+-static int legacy_pso_all_uint(const pso_key *k, NvShader *fs, int merged) {
+-    int written = 0;
+-    for (int i = 0; i < 8; i++) {
+-        if (!k->cfmt[i]) continue;
+-        int l = merged ? k->lmap[i] : i;
+-        if (l == 0xff || (fs->rf.color_known && !(fs->rf.color_mask >> l & 1))) continue;
+-        if (pf_int_kind((MTLPixelFormat)k->cfmt[i]) != 1) return 0;
+-        written++;
+-    }
+-    return written > 0;
+-}
+ static int blend_reads_src1(blend_st b) {
+     return blend_zero_src1(b.src_rgb) != b.src_rgb || blend_zero_src1(b.dst_rgb) != b.dst_rgb ||
+         blend_zero_src1(b.src_a) != b.src_a || blend_zero_src1(b.dst_a) != b.dst_a;
+@@ -4960,6 +4962,53 @@ static id<MTLFunction> legacy_dual_function(NvShader *fs) {
+         return fn;
+     }
+ }
++// Colour targets of another class than main0 declares: the typed-output entry point main0_u in the side library <key>_bx, specialized for the pipeline's classes, the way the modern
++// renderer does it (nvn_mtl.m pso_cls_cfmt / typed_fn / side_spec). main0_u's colour members are gated on function constants (dmsh_entry.py fs_uint: DMSH_UINT_FC + n / DMSH_SINT_FC + n),
++// so every specialization must name the pipeline's classes: the default (all false) makes dm_uf{n} true and every output float, and float bits into an integer attachment take
++// undefined values (GitHub issue #2760: Luigi's Mansion 3's all-integer G-buffer, Pokémon Sword's RGBA16Uint between float targets). cls: bit n = unsigned target n, bit 8 + n signed.
++static void legacy_typed_fc_bool(MTLFunctionConstantValues *cv, NSUInteger idx, BOOL v) { [cv setConstantValue:&v type:MTLDataTypeBool atIndex:idx]; }
++static int pso_cls_cfmt(const uint32_t cfmt[8], NvShader *fs, uint32_t *cls) {
++    int need = 0; *cls = 0;
++    for (int i = 0; i < 8; i++) {
++        if (!cfmt[i]) continue;
++        int kind = pf_int_kind((MTLPixelFormat)cfmt[i]), decl;
++        if (fs->rf.fcols_known) {   // what main0 declares it as; an output it does not declare takes no constant
++            decl = fs->rf.ucols >> i & 1 ? 1 : fs->rf.scols >> i & 1 ? 2 : fs->rf.fcols >> i & 1 ? 0 : -1;
++            if (decl < 0) continue;
++        } else { if (fs->rf.color_known && !(fs->rf.color_mask >> i & 1)) continue; decl = 0; }
++        if (kind == 1) *cls |= 1u << i; else if (kind == 2) *cls |= 1u << (8 + i);
++        need |= kind != decl;
++    }
++    return need;
++}
++static id<MTLFunction> legacy_typed_fn(NvShader *fs, uint32_t cls, int nd) {   // nd: strip the depth output (no depth attachment on this MTLDevice path); alpha test / logic operation / dual-source stay off (dual keeps its own entry point)
++    if (!fs->fn_u || !fs->u_name) return nil;
++    @synchronized (fs) {
++        NSNumber *key = @((uint64_t)cls | (uint64_t)(!!nd) << 16);
++        if (!fs->typed_cache) fs->typed_cache = [NSMutableDictionary dictionary];
++        id f = fs->typed_cache[key];
++        if (!f) {
++            NSError *e = nil;
++            MTLFunctionConstantValues *cv = [MTLFunctionConstantValues new];
++            for (int n = 0; n < 8; n++) {
++                legacy_typed_fc_bool(cv, DMSH_UINT_FC + n, (cls >> n & 1) != 0);
++                legacy_typed_fc_bool(cv, DMSH_SINT_FC + n, (cls >> (8 + n) & 1) != 0);
++                legacy_typed_fc_bool(cv, DMSH_LOGIC_FC + n, NO);   // the logic operation reads no attachment yet on this path
++            }
++            legacy_typed_fc_bool(cv, DMSH_TYPED_ALPHA_FC, NO); legacy_typed_fc_bool(cv, DMSH_TYPED_LOGIC_FC, NO);
++            legacy_typed_fc_bool(cv, DMSH_TYPED_DUAL_FC, NO); legacy_typed_fc_bool(cv, DMSH_TYPED_DEPTH_FC, nd ? NO : YES);
++            if (fs->ulib) f = [fs->ulib newFunctionWithName:fs->u_name constantValues:cv error:&e];
++            if (f && fs->rf.nb && [f newArgumentEncoderWithBufferIndex:fs->rf.abi].encodedLength != fs->arg_len) {
++                f = nil; e = [NSError errorWithDomain:@"nxnative" code:1 userInfo:@{NSLocalizedDescriptionKey: @"its argument buffer differs from the base library's"}];
++            }
++            if (!f) MLOG("typed outputs: %s: its typed-output entry point is not usable for target classes 0x%x no-depth %d (%s)", fs->key, cls, nd,
++                         e ? e.localizedDescription.UTF8String : "no side library");
++            else MLOG("typed outputs: %s specialized for target classes 0x%x no-depth %d", fs->key, cls, nd);
++            fs->typed_cache[key] = f ?: (id)NSNull.null;
++        }
++        return f == NSNull.null ? nil : f;
++    }
++}
+ static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvShader *fs, id<MTLFunction> fsfn, int merged) {
+     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+     d.label = [NSString stringWithFormat:@"vs=%s fs=%s topology=%u", vs->key, fs ? fs->key : "-", k->topology];
+@@ -4973,11 +5022,18 @@ static MTLRenderPipelineDescriptor *pso_desc(const pso_key *k, NvShader *vs, NvS
+         d.fragmentFunction = g_hilite_fs[hi];
+         if (g_hilite_full && g_hilite_vs) d.vertexFunction = g_hilite_vs;
+     }
+-    if (fs && fs->fn_u && !fsfn && d.fragmentFunction == fs->fn && legacy_pso_all_uint(k, fs, merged))
+-        d.fragmentFunction = fs->fn_u;
+     int dual = fs && fs->has_dual && !fsfn && d.fragmentFunction == fs->fn && k->cfmt[0] &&
+         (!merged || k->lmap[0] == 0) && (k->blend_en & 1) && !pf_int_kind(k->cfmt[0]) && blend_reads_src1(k->blend[0]);
+     if (dual) { d.fragmentFunction = legacy_dual_function(fs); if (!d.fragmentFunction) return nil; }
++    if (fs && !fsfn && d.fragmentFunction == fs->fn) {   // a colour target of another class than main0 declares (pso_cls_cfmt), or a depth output to strip for a pass without depth
++        uint32_t cls = 0;
++        int need = pso_cls_cfmt(k->cfmt, fs, &cls), nd = !k->dfmt && fs->depth_out;
++        if (need || nd) {
++            id<MTLFunction> tf = fs->fn_u ? legacy_typed_fn(fs, cls, nd) : nil;
++            if (tf) d.fragmentFunction = tf;
++            else MLOG("typed outputs: %s: no usable typed-output entry point for target classes 0x%x no-depth %d (colour targets take undefined values)", fs->key, cls, nd);
++        }
++    }
+     d.rasterSampleCount = k->samples ? k->samples : 1;
+     d.inputPrimitiveTopology = (MTLPrimitiveTopologyClass)k->topology;
+     d.alphaToCoverageEnabled = k->a2c;
+diff --git a/dm/gfx/nvn/legacy/nvn_refl.h b/dm/gfx/nvn/legacy/nvn_refl.h
+index 6847281b0..a12bdafa6 100644
+--- a/dm/gfx/nvn/legacy/nvn_refl.h
++++ b/dm/gfx/nvn/legacy/nvn_refl.h
+@@ -62,6 +62,7 @@ typedef struct {
+     // For the fully-covering-first-draw proof (dmsh_build.py raster_facts; missing field = not provable): vertex - position xyz taken as-is from attribute pos_attr (-1 = no), w is the constant 1 (pos_w1) or taken from the same attribute's .w;
+     // fragment - may discard, writes sample_mask, bitmap of the color numbers written
+     int8_t pos_attr; uint8_t pos_w1, may_discard, writes_smask, color_mask, color_known;   // color_known: the color list was recorded at packaging (color_mask can be trusted)
++    uint8_t fcols, ucols, scols, fcols_known;   // fragment: bitmaps of the colour outputs main0 declares float, unsigned and signed (dmsh_reflect.py raster_facts float_colors, uint_colors, sint_colors); a target of another class takes the typed-output entry point (nvn_mtl_legacy.inc pso_cls_cfmt)
+     // Merge B step 2 (readable-tile version <key>_bf, dmsh_fetch.py): fragment - nfc redirectable samples (the i-th: texture slot fc_reg, interpolated output fc_locn),
+     // bitmap fc_mixed of texture slots with mixed use (these slots must not be redirected to read the tile), nfo outputs (each with color number fo_color); vertex - .xy of interpolated output locn is taken as-is from attribute uv_attr[locn] (-1 = no)
+     uint8_t nfc, fc_reg[32], fc_locn[32], nfo, fo_color[4]; uint64_t fc_mixed[4]; int8_t uv_attr[32];   // fc_mixed: a bit per texture slot 0-255 (slots 128+ are separate texture binds, NVN_SEPTEX_SLOT0)
+diff --git a/dm/gfx/nvn/legacy/nvn_refl.m.inc b/dm/gfx/nvn/legacy/nvn_refl.m.inc
+index daf3cf2f1..c84f5d73d 100644
+--- a/dm/gfx/nvn/legacy/nvn_refl.m.inc
++++ b/dm/gfx/nvn/legacy/nvn_refl.m.inc
+@@ -186,6 +186,8 @@ int nvn_refl_from_json(NSDictionary *j, nvn_refl *o, char *err, int errlen) {
+             if (ra[@"sample_mask"]) o->writes_smask = [ra[@"sample_mask"] intValue] != 0;
+             for (NSNumber *c in ra[@"colors"]) if (c.intValue >= 0 && c.intValue < 8) o->color_mask |= (uint8_t)(1u << c.intValue);
+             o->color_known = [ra[@"colors"] isKindOfClass:[NSArray class]];
++            if ([ra[@"float_colors"] isKindOfClass:[NSNumber class]]) { o->fcols = (uint8_t)[ra[@"float_colors"] unsignedIntValue]; o->fcols_known = 1;
++                o->ucols = (uint8_t)[ra[@"uint_colors"] unsignedIntValue]; o->scols = (uint8_t)[ra[@"sint_colors"] unsignedIntValue]; }
+         }
+         memset(o->uv_attr, -1, sizeof o->uv_attr); memset(o->uv_aff_attr, -1, sizeof o->uv_aff_attr);
+         NSDictionary *ua = [ra isKindOfClass:[NSDictionary class]] ? ra[@"uv_affine"] : nil;
