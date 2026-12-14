@@ -79,6 +79,8 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_loader_sdk_api(engine))
     written.extend(restore_loader_mod0_scan(engine))
     written.extend(restore_loader_image_slide(engine))
+    written.extend(restore_loader_force_dedupe(engine))
+    written.extend(restore_hle_legacy_err_dedupe(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
@@ -97,6 +99,8 @@ _LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loa
 _SHOT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/front-screenshot.patch"
 _MOD0_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-mod0-scan.patch"
 _SLIDE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-image-slide.patch"
+_FORCE_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-force-dedupe.patch"
+_ERR_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/hle-legacy-err-dedupe.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
@@ -245,6 +249,49 @@ def restore_loader_image_slide(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not teach the loader to slide past branch islands in the classic tree: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_loader_force_dedupe(engine: Path) -> list[str]:
+    """A duplicate forced-takeover registration keeps the first entry at run time.
+
+    The same guest symbol can arrive from two eras of the HLE table, and the boot
+    used to abort on the first duplicate (FATAL duplicate entry ... err::ShowError).
+    Idempotent.
+    """
+    target = engine / "dm/host/loader.c"
+    if not target.is_file():
+        return []
+    if "keeping the first" in target.read_text(encoding="utf-8"):
+        return []
+    if not _FORCE_DEDUPE_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_FORCE_DEDUPE_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_FORCE_DEDUPE_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not teach the loader to keep the first forced-takeover entry: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_hle_legacy_err_dedupe(engine: Path) -> list[str]:
+    """The legacy misc HLE table's err::ShowError entry is gone (hle_err.c owns it)."""
+    target = engine / "dm/host/hle_misc_legacy.inc"
+    if not target.is_file():
+        return []
+    if "moved to hle_err.c" in target.read_text(encoding="utf-8"):
+        return []
+    if not _ERR_DEDUPE_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_ERR_DEDUPE_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_ERR_DEDUPE_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not drop the legacy err::ShowError registration: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]

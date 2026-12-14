@@ -1,0 +1,21 @@
+diff --git a/dm/host/loader.c b/dm/host/loader.c
+index 55017d0c3..4cc81c24d 100644
+--- a/dm/host/loader.c
++++ b/dm/host/loader.c
+@@ -431,8 +431,14 @@ static int force_build(int abort_on_error) {
+             if (!g_fidx[j]) { g_fidx[j] = i + 1; break; }
+             if (!strcmp(g_force[g_fidx[j] - 1].name, g_force[i].name)) {
+                 const hle_force_ent *prev = &g_force[g_fidx[j] - 1];
+-                if (abort_on_error)
+-                    die("duplicate entry in the forced takeover list: %s (%s and %s)", g_force[i].name, force_entry_label(prev), force_entry_label(&g_force[i]));
++                // A duplicate registration keeps the first entry and drops the rest at run time
++                // instead of aborting the boot: the same guest symbol can arrive from two eras of
++                // the HLE table (the build-time check still counts the duplicate and reports it).
++                if (abort_on_error) {
++                    LOG("duplicate entry in the forced takeover list: %s (%s and %s); keeping the first", g_force[i].name, force_entry_label(prev), force_entry_label(&g_force[i]));
++                    g_force_hits[i] = k_force_disabled;
++                    break;
++                }
+                 LOG("duplicate entry in the forced takeover list: %s (%s and %s)", g_force[i].name, force_entry_label(prev), force_entry_label(&g_force[i]));
+                 bad++; break;
+             }
