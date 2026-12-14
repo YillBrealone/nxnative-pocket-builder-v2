@@ -78,6 +78,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_launcher_availability(engine))
     written.extend(restore_loader_sdk_api(engine))
     written.extend(restore_loader_mod0_scan(engine))
+    written.extend(restore_loader_image_slide(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
@@ -95,6 +96,7 @@ _LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/l
 _LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-sdk-api.patch"
 _SHOT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/front-screenshot.patch"
 _MOD0_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-mod0-scan.patch"
+_SLIDE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-image-slide.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
@@ -216,6 +218,33 @@ def restore_loader_mod0_scan(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not harden parse_dynamic in the classic tree: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_loader_image_slide(engine: Path) -> list[str]:
+    """Slide the guest image past linker branch islands. Idempotent.
+
+    The app's __TEXT exceeds one 128 MB branch reach, so ld64 pages branch
+    islands in at 16K boundaries; one landed at the start of the sdk module
+    section and the whole guest image shifted a page. The loader then read
+    every image offset 0x4000 early (FATAL sdk: no MOD0) and the game never
+    booted. The patch finds the image's own head inside the section and
+    treats everything before it as the island prefix.
+    """
+    target = engine / "dm/host/loader_legacy.inc"
+    if not target.is_file():
+        return []
+    if "past linker branch islands" in target.read_text(encoding="utf-8"):
+        return []
+    if not _SLIDE_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_SLIDE_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_SLIDE_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not teach the loader to slide past branch islands in the classic tree: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]

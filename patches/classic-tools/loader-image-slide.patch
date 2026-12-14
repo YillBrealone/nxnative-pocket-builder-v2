@@ -1,0 +1,28 @@
+diff --git a/dm/host/loader_legacy.inc b/dm/host/loader_legacy.inc
+index 6cd753f86..15391d1f3 100644
+--- a/dm/host/loader_legacy.inc
++++ b/dm/host/loader_legacy.inc
+@@ -692,6 +692,23 @@ static void map_image(module_t *m, const char *dir) {
+         char si[17]; snprintf(si, sizeof si, "__dm%s%simg", ns, m->name);
+         unsigned long zi; const uint8_t *img = getsectiondata(IMAGE_MH, "__TEXT", si, &zi);
+         if (!img) die("embedded section __TEXT,%s missing", si);
++        // The app's __TEXT is larger than one 128 MB branch reach, so the linker
++        // pages branch islands in at 16K boundaries and one landed before this
++        // image: the guest bytes then start a page or more into the section and
++        // every image offset the checks below and parse_dynamic read is off by
++        // that lead. The image always starts at its own head (entry branch at +0,
++        // the MOD0 offset at +4 naming a MOD0 header); slide past any island
++        // prefix before the layout contract reads image offsets.
++        unsigned long lead = 0;
++        while (lead + 0x4000 <= zi) {
++            uint32_t m0 = *(const uint32_t *)(img + lead + 4);
++            if (m0 >= 8 && lead + (unsigned long)m0 + 8 <= zi && !memcmp(img + lead + m0, "MOD0", 4)) break;
++            lead += 0x4000;
++        }
++        if (lead) {
++            LOG("%s: guest image starts at %#lx past linker branch islands", m->name, lead);
++            img += lead; zi -= lead;
++        }
+         if (z0 + zw != (uint64_t)m->patch_off || zi < (uint64_t)m->patch_off || (zi & 0x3FFF) || ((uintptr_t)img & 0x3FFF) || ((uintptr_t)w & 0x3FFF))
+             die("%s embedded section layout mismatch (image %#lx W %#lx PATCH_OFF %#llx)", m->name, zi, zw, (unsigned long long)m->patch_off);
+         m->size = zi;
