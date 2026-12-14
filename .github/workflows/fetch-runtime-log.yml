@@ -173,6 +173,15 @@ jobs:
           set +e
           mkdir -p log
           curl -sS -L --max-time 300 -A "Mozilla/5.0" -o log/body.txt "${URL}"
+          # Hosts like tmpfiles.org wrap the file in a page and mint a fresh download
+          # link per view: when the answer is that page, follow its own file link.
+          if head -c 400 log/body.txt | grep -a -qi -E '<html|<!DOCTYPE'; then
+            link="$(grep -a -h -o -E 'https://[^"'"'"'<> ]+/dl(/|%2F)[^"'"'"'<> ]+' log/body.txt 2>/dev/null | head -n 1)"
+            if [ -n "${link}" ]; then
+              echo "::notice title=runtime log::the link is a page; following its file route"
+              curl -sS -L --max-time 300 -A "Mozilla/5.0" -o log/body.txt "${link}"
+            fi
+          fi
           size="$(wc -c < log/body.txt | tr -d ' ')"
           if [ "${size}" -lt 1024 ]; then
             echo "::error title=runtime log::the direct link returned ${size} byte(s)"
