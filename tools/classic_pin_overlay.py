@@ -83,6 +83,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_hle_legacy_err_dedupe(engine))
     written.extend(restore_shader_image_stamp(engine))
     written.extend(restore_legacy_typed_output(engine))
+    written.extend(restore_legacy_msaa_guard(engine))
     written.extend(restore_legacy_companion_maps(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
@@ -106,6 +107,7 @@ _FORCE_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-too
 _ERR_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/hle-legacy-err-dedupe.patch"
 _SHADER_STAMP_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-shader-image-stamp.patch"
 _TYPED_OUTPUT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-typed-output-side-lib.patch"
+_MSAA_GUARD_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-msaa-guard.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
@@ -308,6 +310,33 @@ def restore_legacy_typed_output(engine: Path) -> list[str]:
     if applied.returncode != 0:
         raise OverlayError(
             "could not teach the legacy loader the typed-output side library: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target]
+
+
+def restore_legacy_msaa_guard(engine: Path) -> list[str]:
+    """Multisample guard for one title, in the pocket builder's legacy method.
+
+    Metal holds one rasterSampleCount per pipeline, so a render pass whose
+    attachments disagree in sample counts is unrepresentable and its first draw
+    faults the GPU address space (Lucky Tower Ultimate's Unity first frame mixes
+    counts; the fault then wedges the whole device). The guard keeps the largest
+    attachment group and drops the rest, remaps multisample backings the GPU
+    cannot create, and traces both cases as [LTU-MSAA-v1]. Idempotent.
+    """
+    target = engine / "dm/gfx/nvn/legacy/nvn_mtl_legacy.inc"
+    if not target.is_file():
+        return []
+    if "LTU-MSAA-v1" in target.read_text(encoding="utf-8"):
+        return []
+    if not _MSAA_GUARD_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_MSAA_GUARD_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_MSAA_GUARD_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not install the legacy multisample guard: "
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
