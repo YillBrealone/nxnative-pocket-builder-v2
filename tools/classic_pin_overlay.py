@@ -81,6 +81,7 @@ def apply_classic_pin_overlay(engine: Path, repo_dir: Path, classic_sha: str) ->
     written.extend(restore_loader_image_slide(engine))
     written.extend(restore_loader_force_dedupe(engine))
     written.extend(restore_hle_legacy_err_dedupe(engine))
+    written.extend(restore_shader_image_stamp(engine))
     written.extend(restore_rewriter_header_guard(engine))
     written.extend(restore_front_screenshot(engine))
     written.extend(stamp_chain_headers(engine))
@@ -101,6 +102,7 @@ _MOD0_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loade
 _SLIDE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-image-slide.patch"
 _FORCE_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-force-dedupe.patch"
 _ERR_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/hle-legacy-err-dedupe.patch"
+_SHADER_STAMP_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-shader-image-stamp.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
 
 
@@ -252,6 +254,32 @@ def restore_loader_image_slide(engine: Path) -> list[str]:
             + (applied.stderr or applied.stdout).strip()[-400:]
         )
     return [target]
+
+
+def restore_shader_image_stamp(engine: Path) -> list[str]:
+    """The classic shader loader accepts the packed library image without a folder stamp.
+
+    An IPA packs a finished shader library as the one file b-<chain>.img (pack_ipa.py),
+    whose inputs.tsv lives inside the image; the folder beside it exists only when the
+    library ships as separate files. The loader used to demand the folder's stamp before
+    opening the image, so every shader load failed and the game drew a black screen.
+    Idempotent.
+    """
+    target = engine / "dm/gfx/nvn/legacy/nvn_shader_image.h"
+    if not target.is_file():
+        return []
+    if "The image's own inputs.tsv stands" in target.read_text(encoding="utf-8"):
+        return []
+    if not _SHADER_STAMP_PATCH.is_file():
+        raise OverlayError(f"missing overlay patch {_SHADER_STAMP_PATCH}")
+    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_SHADER_STAMP_PATCH)],
+                             cwd=engine, capture_output=True, text=True)
+    if applied.returncode != 0:
+        raise OverlayError(
+            "could not teach the loader to open the packed shader image: "
+            + (applied.stderr or applied.stdout).strip()[-400:]
+        )
+    return [target, engine / "dm/gfx/nvn/nvn_shader_image.h"]
 
 
 def restore_loader_force_dedupe(engine: Path) -> list[str]:
