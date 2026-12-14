@@ -103,7 +103,7 @@
      _throw.hidden = _tap || !_throwEnabled;
      _gas.hidden = _brake.hidden = _tap || !_racingTouch;
      _swapLabel.string = _tap ? @"Tap" : _full ? @"3D" : @"2D";
-+    _padEditBtn.hidden = _tap;
++    _padEditBtn.hidden = YES; _padEditBtnLabel.hidden = YES;   // one button on the pad: the layout pill alone opens the panel
      [CATransaction commit];
  }
  - (void)nextLayout {   // 2D → 3D (→ Tap in handheld mode) → 2D: release every touch first (no key stays held), save, lay out again
@@ -139,7 +139,7 @@
      dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)b);
 -    return CGPointMake(c.x + offset.x * g, c.y + offset.y * g); }
 +    CGPoint p = CGPointMake(c.x + offset.x * g, c.y + offset.y * g);
-+    if (![[self padEditState] splitABXY]) return p;   // the diamond moves as one unless Split ABXY is on
++    // every key always carries its own move and size (the Split ABXY switch only adds per-key size rows on the card)
 +    CGFloat k = [[self padEditState] perControlScale:DM_PAD_EDIT_A + (b - B_A)];
 +    CGPoint o = [[self padEditState] offsetFor:DM_PAD_EDIT_A + (b - B_A)];
 +    return CGPointMake(c.x + (p.x - c.x) * k + o.x, c.y + (p.y - c.y) * k + o.y); }
@@ -302,10 +302,10 @@
 +}
 +- (void)padEditBtnLayout {
 +    CGRect rc = [self padEditBtnRect];
-+    setPath(_padEditBtn, CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL));
-+    placeLabel(_padEditBtnLabel, CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 11 * self.u);
++    (void)rc;   // one button on the pad: the layout pill opens the combined panel, so the separate Edit pill is gone
++    _padEditBtn.hidden = YES; _padEditBtnLabel.hidden = YES;
 +}
-+- (BOOL)padEditBtnHit:(CGPoint)p { return !_tap && CGRectContainsPoint(CGRectInset([self padEditBtnRect], -6 * self.u, -6 * self.u), p); }
++- (BOOL)padEditBtnHit:(CGPoint)p { (void)p; return NO;   // one button on the pad: only the layout pill speaks }
 +// A long press on the layout button opens the editor too; a single tap still cycles 2D, 3D and Tap.
 +- (void)padSwapHoldStart {
 +    _padSwapLong = NO;
@@ -388,7 +388,7 @@
      [self recompute];
      [self updateSkillFaceLayout];
 -    if (swap) [self nextLayout];
-+    if (swap && !_padSwapLong) [self nextLayout];   // a long press on the layout button opened the editor instead
++    if (swap && !_padSwapLong) [self padEditOpenSettings];   // the one pad button: the 2D/3D + size + opacity + Edit panel (long press still opens the editor)
 +    _padSwapLong = NO;
  }
 -- (void)touchesEnded:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e { [self endTouches:ts tapped:YES]; }

@@ -141,7 +141,7 @@ index e5762f3..264dc6d 100644
      dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)b);
 -    return CGPointMake(c.x + offset.x * g, c.y + offset.y * g); }
 +    CGPoint p = CGPointMake(c.x + offset.x * g, c.y + offset.y * g);
-+    if (![[self padEditState] splitABXY]) return p;   // the diamond moves as one unless Split ABXY is on
++    // every key always carries its own move and size (the Split ABXY switch only adds per-key size rows on the card)
 +    CGFloat k = [[self padEditState] perControlScale:DM_PAD_EDIT_A + (b - B_A)];
 +    CGPoint o = [[self padEditState] offsetFor:DM_PAD_EDIT_A + (b - B_A)];
 +    return CGPointMake(c.x + (p.x - c.x) * k + o.x, c.y + (p.y - c.y) * k + o.y); }

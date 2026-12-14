@@ -519,6 +519,109 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
     return True
 
 
+def graft_settings_sheet(engine_dir: Path) -> list[str]:
+    """The pad's one button and its one panel (variant compat-pin).
+
+    The layout pill at the top centre is the pad's only button: a tap opens DmPadSettings.h's sheet --
+    the 2D / 3D / Tap choice, the pad's size and opacity, and Edit Touch Layout together -- and a long
+    press still opens the editor directly. The panel's whole files arrive as copies (they have no patch
+    anchors to match), and three wiring points are anchored insertions into DmGamepad_legacy.inc.
+    Returns the names of whatever this pass changed (empty on the idempotent second pass).
+    """
+    sources = engine_dir / COMPAT_SOURCES
+    changed: list[str] = []
+    for name in ("DmPadEnvPref.h", "DmPadSettings.h"):   # the sheet needs the env.txt reader beside it
+        src = COMPAT_PATCH_DIR / name
+        dst = sources / name
+        if src.is_file() and (not dst.is_file() or dst.read_text(encoding="utf-8", errors="replace") != src.read_text(encoding="utf-8")):
+            dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            changed.append(name)
+    inc = sources / "DmGamepad_legacy.inc"
+    text = inc.read_text(encoding="utf-8", errors="replace")
+
+    def splice(anchor: str, addition: str, tag: str) -> None:
+        nonlocal text
+        if addition.strip() in text:
+            return   # already grafted
+        if text.count(anchor) != 1:
+            raise RuntimeError(
+                f"Could not graft {tag} into {inc.name}: anchor {anchor!r} is missing or ambiguous."
+            )
+        text = text.replace(anchor, anchor + addition, 1)
+        changed.append(tag)
+
+    splice(
+        '#include "DmPadEditor.h"',
+        '\n#include "DmPadEnvPref.h"\n#include "DmPadSettings.h"',
+        "the panel's includes",
+    )
+    splice(
+        "    BOOL _padSwapLong;",
+        "\n    DmPadSettingsSheet *_padSettings;   // the one panel behind the pad's one button",
+        "the panel's ivar",
+    )
+    splice(
+        "// ---- Touch ----",
+        """// ---- The pad's one button and its one panel (DmPadSettings.h) ----
+// A tap on the layout pill at the top centre opens this sheet: the 2D / 3D / Tap choice, the pad's
+// size and opacity, and Edit Touch Layout in one place, so no second button and no separate settings
+// screen are needed. A long press on the same pill still opens the editor directly.
+- (void)padEditOpenSettings {
+    if (_tap || _padOff || _padEditing) return;
+    [self reset];   // no key stays held behind the panel
+    UIViewController *host = self.window.rootViewController;
+    if (!host || host.presentedViewController) return;
+    int layout = pad_force_full() ? 1 : _tap ? 2 : _full ? 1 : 0;
+    DmPadEditState *st = [self padEditState];
+    DmPadSettingsSheet *sheet = [[DmPadSettingsSheet alloc] initWithLayout:layout tapAvailable:(dm_opmode() == 0)
+                                                                   opacity:st.opacity scale:st.scale
+                                                                opacityMin:DM_PAD_OPACITY_MIN
+                                                                  scaleMin:DM_PAD_SCALE_MIN scaleMax:DM_PAD_SCALE_MAX];
+    __weak DmGamepad *weak = self;
+    sheet.onLayout = ^(int l) {
+        DmGamepad *s = weak; if (s) [s setPadLayout:l];   // applied at once and saved for the next start
+    };
+    sheet.onEditLayout = ^ {
+        DmGamepad *s = weak; if (!s) return;
+        [s padEditCloseSettings];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            DmGamepad *t = weak; if (t && !t->_padEditing) [t padEditBeginUI];
+        });
+    };
+    sheet.onOpacity = ^(CGFloat v) {
+        DmGamepad *s = weak; if (!s) return;
+        DmPadEditState *state = [s padEditState];
+        state.opacity = fmax(DM_PAD_OPACITY_MIN, fmin(1, v));
+        [state save];
+        [s padEditApplyOpacity];
+    };
+    sheet.onScale = ^(CGFloat v) {   // the whole pad, exactly as the editor card's "All Size" slider
+        DmGamepad *s = weak; if (!s) return;
+        DmPadEditState *state = [s padEditState];
+        state.scale = fmax(DM_PAD_SCALE_MIN, fmin(DM_PAD_SCALE_MAX, v));
+        [state save];
+        [s padEditGeometryChanged];
+    };
+    sheet.onClose = ^{
+        DmGamepad *s = weak; if (s) [s padEditCloseSettings];
+    };
+    _padSettings = sheet;
+    [host presentViewController:sheet animated:YES completion:nil];
+    LOG("front end: in-game settings opened");
+}
+- (void)padEditCloseSettings {
+    DmPadSettingsSheet *sheet = _padSettings;
+    _padSettings = nil;
+    [sheet dismissViewControllerAnimated:YES completion:nil];
+}
+
+// ---- Touch ----""",
+        "the panel's open/close",
+    )
+    inc.write_text(text, encoding="utf-8")
+    return changed
+
+
 def _apply_pin_grafts(engine_dir: Path) -> None:
     """Put the editor's row into the pin's own menu and export its entry points (variant compat-pin)."""
     if not graft_editor_row(engine_dir):
@@ -527,14 +630,19 @@ def _apply_pin_grafts(engine_dir: Path) -> None:
             "the controls anchor moved. Update GRAFT_ROW_ANCHOR in tools/apply_touch_editor.py."
         )
     bridged = bridge_editor_api(engine_dir)
+    panel = graft_settings_sheet(engine_dir)
     # An empty list on a second pass means they are already there, which is the idempotent case.
     inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
     header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
     for path in (inc, header):
         if path.is_file() and "dm_pad_edit_begin" not in path.read_text(encoding="utf-8", errors="replace"):
             raise RuntimeError(f"Could not export the editor entry points into {path.name}.")
+    sheet_src = engine_dir / COMPAT_SOURCES / "DmPadSettings.h"
+    if not sheet_src.is_file() or "DmPadSettingsSheet" not in sheet_src.read_text(encoding="utf-8", errors="replace"):
+        raise RuntimeError("Could not place DmPadSettings.h (the pad's one panel) into dm/ios/Sources.")
     where = ", ".join(bridged) if bridged else "already exported"
-    print(f"  grafted the 'Edit Touch Layout' row into GameMenu.swift; entry points: {where}.")
+    panel_where = ", ".join(panel) if panel else "already grafted"
+    print(f"  grafted the 'Edit Touch Layout' row into GameMenu.swift; entry points: {where}; pad panel: {panel_where}.")
 
 
 def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bool = False, variant: str = "auto") -> None:
