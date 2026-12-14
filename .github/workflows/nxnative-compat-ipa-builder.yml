@@ -701,7 +701,26 @@ jobs:
               if [[ -n "$APP" ]]; then
                 OFF=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
                 SIZE=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && / size/{print $2; exit}')
-                echo "section offset $OFF size $SIZE"
+                ADDR=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /addr/{print $2; exit}')
+                echo "section offset $OFF size $SIZE addr $ADDR"
+                echo "== symbols near the run targets (addr+0xd0b7c0 .. +0xd0bbc0) =="
+                if [[ -n "$ADDR" ]]; then
+                  python3 - "$APP" "$ADDR" <<'PYEOF'
+          import subprocess, sys
+          app, addr = sys.argv[1], int(sys.argv[2], 16)
+          lo, hi = addr + 0xd0b7c0, addr + 0xd0bbc0
+          out = subprocess.run(['nm', '-n', app], capture_output=True, text=True).stdout
+          for line in out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3:
+                  try: a = int(parts[0], 16)
+                  except ValueError: continue
+                  if lo - 0x2000 <= a <= hi + 0x2000:
+                      print(hex(a), parts[1], parts[2])
+          PYEOF
+                  echo "== otool section list around __dmsdkimg =="
+                  otool -l "$APP" | awk '/sectname/{print $2}' | head -24
+                fi
                 if [[ -n "$OFF" && -n "$SIZE" ]]; then
                   dd if="$APP" of=/tmp/sdk_sect.bin bs=1 skip=$((OFF)) count=$((SIZE)) 2>/dev/null
                   head -c 32 /tmp/sdk_sect.bin | xxd
