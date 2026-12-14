@@ -305,8 +305,8 @@
 +    (void)rc;   // one button on the pad: the layout pill opens the combined panel, so the separate Edit pill is gone
 +    _padEditBtn.hidden = YES; _padEditBtnLabel.hidden = YES;
 +}
-+- (BOOL)padEditBtnHit:(CGPoint)p { (void)p; return NO;   // one button on the pad: only the layout pill speaks }
-+// A long press on the layout button opens the editor too; a single tap still cycles 2D, 3D and Tap.
++- (BOOL)padEditBtnHit:(CGPoint)p { (void)p; return NO; }   // one button on the pad: only the layout pill speaks
++// A long press on the layout button opens the editor; a single tap opens the pad's one panel.
 +- (void)padSwapHoldStart {
 +    _padSwapLong = NO;
 +    __weak DmGamepad *weak = self;
