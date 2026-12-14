@@ -639,6 +639,12 @@ jobs:
                 dd if="$O" bs=1 skip=$((OFF)) count=32 2>/dev/null | xxd
               fi
             done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$HOME" -iname '*embed*.o' 2>/dev/null | head -3)
+            echo "== intermediates tree =="
+            DD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build/build/ios/pkg/dd"
+            echo "dd: $DD"
+            ls "$DD/Build/Intermediates.noindex" 2>/dev/null | head -5
+            find "$DD" -name '*.o' 2>/dev/null | head -8
+            find "$RUNNER_TEMP/GameFiles" -name '*.o' 2>/dev/null | head -8
             echo "== mtimes =="
             for F in "$PS" "$RUNNER_TEMP/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S"; do
               [ -f "$F" ] && stat -f '%m %z %N' "$F"
@@ -710,12 +716,23 @@ jobs:
           app, addr = sys.argv[1], int(sys.argv[2], 16)
           lo, hi = addr + 0xd0b7c0, addr + 0xd0bbc0
           out = subprocess.run(['nm', '-n', app], capture_output=True, text=True).stdout
+          hits = []
           for line in out.splitlines():
               parts = line.split()
               if len(parts) >= 3:
                   try: a = int(parts[0], 16)
                   except ValueError: continue
                   if lo - 0x2000 <= a <= hi + 0x2000:
+                      hits.append((a, parts[1], parts[2]))
+          print('target-region hits:', len(hits))
+          for a, t, n in hits[:4]: print(hex(a), t, n)
+          print('== symbols at the run page itself ==')
+          for line in out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3:
+                  try: a = int(parts[0], 16)
+                  except ValueError: continue
+                  if addr - 0x1000 <= a <= addr + 0x5000:
                       print(hex(a), parts[1], parts[2])
           PYEOF
                   echo "== otool section list around __dmsdkimg =="

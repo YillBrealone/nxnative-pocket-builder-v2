@@ -1,0 +1,288 @@
+0x108230c40 s _objc_msgSend$constraintEqualToAnchor:constant:
+0x108230c60 s _objc_msgSend$constraintEqualToConstant:
+0x108230c80 s _objc_msgSend$constraintGreaterThanOrEqualToConstant:
+0x108230ca0 s _objc_msgSend$containerIdentifier
+0x108230cc0 s _objc_msgSend$containerWithIdentifier:
+0x108230ce0 s _objc_msgSend$containsObject:
+0x108230d00 s _objc_msgSend$containsString:
+0x108230d20 s _objc_msgSend$contentLayoutGuide
+0x108230d40 s _objc_msgSend$contents
+0x108230d60 s _objc_msgSend$contentsOfDirectoryAtPath:error:
+0x108230d80 s _objc_msgSend$contentsScale
+0x108230da0 s _objc_msgSend$context
+0x108230dc0 s _objc_msgSend$controller
+0x108230de0 s _objc_msgSend$controllers
+0x108230e00 s _objc_msgSend$coordinateReadingItemAtURL:options:error:byAccessor:
+0x108230e20 s _objc_msgSend$coordinateWritingItemAtURL:options:error:byAccessor:
+0x108230e40 s _objc_msgSend$copy
+0x108230e60 s _objc_msgSend$copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
+0x108230e80 s _objc_msgSend$copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:options:
+0x108230ea0 s _objc_msgSend$copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:
+0x108230ec0 s _objc_msgSend$copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:
+0x108230ee0 s _objc_msgSend$copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:options:
+0x108230f00 s _objc_msgSend$copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
+0x108230f20 s _objc_msgSend$copyFromTexture:sourceSlice:sourceLevel:toTexture:destinationSlice:destinationLevel:sliceCount:levelCount:
+0x108230f40 s _objc_msgSend$copyItemAtPath:toPath:error:
+
+0x108230920 s _objc_msgSend$colorAttachments
+0x108230940 s _objc_msgSend$colorTextureUsage
+0x108230960 s _objc_msgSend$colorWithAlphaComponent:
+0x108230980 s _objc_msgSend$colorWithRed:green:blue:alpha:
+0x1082309a0 s _objc_msgSend$colorWithWhite:alpha:
+0x1082309c0 s _objc_msgSend$column
+0x1082309e0 s _objc_msgSend$commandBuffer
+0x108230a00 s _objc_msgSend$commandBufferWithDescriptor:
+0x108230a20 s _objc_msgSend$commit
+0x108230a40 s _objc_msgSend$commitSave
+0x108230a60 s _objc_msgSend$compare:
+0x108230a80 s _objc_msgSend$componentsJoinedByString:
+0x108230aa0 s _objc_msgSend$componentsSeparatedByCharactersInSet:
+0x108230ac0 s _objc_msgSend$componentsSeparatedByString:
+0x108230ae0 s _objc_msgSend$compressionType
+0x108230b00 s _objc_msgSend$computeCommandEncoder
+0x108230b20 s _objc_msgSend$computeCommandEncoderWithDescriptor:
+0x108230b40 s _objc_msgSend$computePassDescriptor
+0x108230b60 s _objc_msgSend$computedLabel
+0x108230b80 s _objc_msgSend$configuration
+0x108230ba0 s _objc_msgSend$configure
+0x108230bc0 s _objc_msgSend$conformsToProtocol:
+0x108230be0 s _objc_msgSend$connectPeripheral:options:
+0x108230c00 s _objc_msgSend$connectedScenes
+0x108230c20 s _objc_msgSend$constraintEqualToAnchor:
+
+0x108230600 s _objc_msgSend$capabilitiesForHardware
+0x108230620 s _objc_msgSend$caseInsensitiveCompare:
+0x108230640 s _objc_msgSend$category
+0x108230660 s _objc_msgSend$categoryOptions
+0x108230680 s _objc_msgSend$center
+0x1082306a0 s _objc_msgSend$centerYAnchor
+0x1082306c0 s _objc_msgSend$certificateBuffer
+0x1082306e0 s _objc_msgSend$certificateCapacity
+0x108230700 s _objc_msgSend$certificateChain
+0x108230720 s _objc_msgSend$channels
+0x108230740 s _objc_msgSend$characterSetWithCharactersInString:
+0x108230760 s _objc_msgSend$characteristics
+0x108230780 s _objc_msgSend$clearBits
+0x1082307a0 s _objc_msgSend$clearColor
+0x1082307c0 s _objc_msgSend$clearDepth
+0x1082307e0 s _objc_msgSend$clearShipment:
+0x108230800 s _objc_msgSend$clickCenter:
+0x108230820 s _objc_msgSend$clickR:
+0x108230840 s _objc_msgSend$clientIdentifier
+0x108230860 s _objc_msgSend$clientIdentity
+0x108230880 s _objc_msgSend$close
+0x1082308a0 s _objc_msgSend$closed
+0x1082308c0 s _objc_msgSend$cmd
+0x1082308e0 s _objc_msgSend$coalescedKeyboard
+0x108230900 s _objc_msgSend$code
+
+0x1082302e0 s _objc_msgSend$boolValue
+0x108230300 s _objc_msgSend$bottomAnchor
+0x108230320 s _objc_msgSend$bounds
+0x108230340 s _objc_msgSend$brakeRect
+0x108230360 s _objc_msgSend$brightness
+0x108230380 s _objc_msgSend$btnAt:
+0x1082303a0 s _objc_msgSend$buffer
+0x1082303c0 s _objc_msgSend$bufferDataType
+0x1082303e0 s _objc_msgSend$bufferStructType
+0x108230400 s _objc_msgSend$builtInPlugInsURL
+0x108230420 s _objc_msgSend$bundleIdentifier
+0x108230440 s _objc_msgSend$button:style:tint:action:
+0x108230460 s _objc_msgSend$buttonA
+0x108230480 s _objc_msgSend$buttonB
+0x1082304a0 s _objc_msgSend$buttonMenu
+0x1082304c0 s _objc_msgSend$buttonOptions
+0x1082304e0 s _objc_msgSend$buttonWithConfiguration:primaryAction:
+0x108230500 s _objc_msgSend$buttonX
+0x108230520 s _objc_msgSend$buttonY
+0x108230540 s _objc_msgSend$buttons
+0x108230560 s _objc_msgSend$bytes
+0x108230580 s _objc_msgSend$canGoBack
+0x1082305a0 s _objc_msgSend$canSendWriteWithoutResponse
+0x1082305c0 s _objc_msgSend$cancel
+0x1082305e0 s _objc_msgSend$cancelPeripheralConnection:
+
+0x10822ffc0 s _objc_msgSend$applyLayout
+0x10822ffe0 s _objc_msgSend$applyLevel:
+0x108230000 s _objc_msgSend$argumentBuffersSupport
+0x108230020 s _objc_msgSend$argumentIndex
+0x108230040 s _objc_msgSend$array
+0x108230060 s _objc_msgSend$arrayByAddingObjectsFromArray:
+0x108230080 s _objc_msgSend$arrayForKey:
+0x1082300a0 s _objc_msgSend$arrayLength
+0x1082300c0 s _objc_msgSend$arrayWithArray:
+0x1082300e0 s _objc_msgSend$arrayWithCapacity:
+0x108230100 s _objc_msgSend$arrayWithObject:
+0x108230120 s _objc_msgSend$arrayWithObjects:count:
+0x108230140 s _objc_msgSend$attachPad
+0x108230160 s _objc_msgSend$attributes
+0x108230180 s _objc_msgSend$attributesOfItemAtPath:error:
+0x1082301a0 s _objc_msgSend$authorizationStatusForAccessLevel:
+0x1082301c0 s _objc_msgSend$becomeFirstResponder
+0x1082301e0 s _objc_msgSend$begin
+0x108230200 s _objc_msgSend$beginBackgroundTaskWithName:expirationHandler:
+0x108230220 s _objc_msgSend$blackColor
+0x108230240 s _objc_msgSend$blitCommandEncoder
+0x108230260 s _objc_msgSend$body
+0x108230280 s _objc_msgSend$bond:
+0x1082302a0 s _objc_msgSend$bookmarkDataWithOptions:includingResourceValuesForKeys:relativeToURL:error:
+0x1082302c0 s _objc_msgSend$boolForKey:
+
+0x10822fca0 s _objc_msgSend$addSublayer:
+0x10822fcc0 s _objc_msgSend$addSubview:
+0x10822fce0 s _objc_msgSend$addTarget:action:forControlEvents:
+0x10822fd00 s _objc_msgSend$addTextFieldWithConfigurationHandler:
+0x10822fd20 s _objc_msgSend$addTimer:forMode:
+0x10822fd40 s _objc_msgSend$addToRunLoop:forMode:
+0x10822fd60 s _objc_msgSend$addUserScript:
+0x10822fd80 s _objc_msgSend$aimCenter
+0x10822fda0 s _objc_msgSend$aimR
+0x10822fdc0 s _objc_msgSend$alertControllerWithTitle:message:preferredStyle:
+0x10822fde0 s _objc_msgSend$alignment
+0x10822fe00 s _objc_msgSend$allObjects
+0x10822fe20 s _objc_msgSend$allValues
+0x10822fe40 s _objc_msgSend$allocatedSize
+0x10822fe60 s _objc_msgSend$allowGPUOptimizedContents
+0x10822fe80 s _objc_msgSend$alpn
+0x10822fea0 s _objc_msgSend$anchors
+0x10822fec0 s _objc_msgSend$animateWithDuration:animations:
+0x10822fee0 s _objc_msgSend$animateWithDuration:animations:completion:
+0x10822ff00 s _objc_msgSend$appendBytes:length:
+0x10822ff20 s _objc_msgSend$appendData:
+0x10822ff40 s _objc_msgSend$appendFormat:
+0x10822ff60 s _objc_msgSend$appendString:
+0x10822ff80 s _objc_msgSend$applicationState
+0x10822ffa0 s _objc_msgSend$apply:
+
+0x10822f980 s _objc_msgSend$UTF8String
+0x10822f9a0 s _objc_msgSend$UUID
+0x10822f9c0 s _objc_msgSend$UUIDString
+0x10822f9e0 s _objc_msgSend$UUIDWithString:
+0x10822fa00 s _objc_msgSend$absoluteString
+0x10822fa20 s _objc_msgSend$acceleration
+0x10822fa40 s _objc_msgSend$access
+0x10822fa60 s _objc_msgSend$actionWithHandler:
+0x10822fa80 s _objc_msgSend$actionWithTitle:image:identifier:handler:
+0x10822faa0 s _objc_msgSend$actionWithTitle:style:handler:
+0x10822fac0 s _objc_msgSend$activateConstraints:
+0x10822fae0 s _objc_msgSend$addAction:
+0x10822fb00 s _objc_msgSend$addCompletedHandler:
+0x10822fb20 s _objc_msgSend$addComputePipelineFunctionsWithDescriptor:error:
+0x10822fb40 s _objc_msgSend$addGestureRecognizer:
+0x10822fb60 s _objc_msgSend$addMacro:
+0x10822fb80 s _objc_msgSend$addObject:
+0x10822fba0 s _objc_msgSend$addObjectsFromArray:
+0x10822fbc0 s _objc_msgSend$addObserver:selector:name:object:
+0x10822fbe0 s _objc_msgSend$addObserverForName:object:queue:usingBlock:
+0x10822fc00 s _objc_msgSend$addOperation:
+0x10822fc20 s _objc_msgSend$addPresentedHandler:
+0x10822fc40 s _objc_msgSend$addRenderPipelineFunctionsWithDescriptor:error:
+0x10822fc60 s _objc_msgSend$addScheduledHandler:
+0x10822fc80 s _objc_msgSend$addScriptMessageHandler:name:
+
+# BUILD_ID	190030518b5d64e5d87b84bc54661af9
+changed rows below 0x1000:
+# BUILD_ID	190030518b5d64e5d87b84bc54661af9
+cuts:
+# BUILD_ID	190030518b5d64e5d87b84bc54661af9
+0x145cbc	08fca752	087ca052	AddressRegionManager constructor: node area limit mov w8,#0x3fe00000 → mov w8,#0x3e00000 [function match]
+0x145d28	09fca752	097ca052	AddressRegionManager constructor: length of the node area registered as an occupied region mov w9,#0x3fe00000 → mov w9,#0x3e00000 [function match]
+== app binary: __dmsdkimg section ==
+app binary: /tmp/ipa_x/Payload/DmIOS.app/DmIOS
+section offset 122830848 size 0x0000000000d08000 addr 0x0000000107524000
+== symbols near the run targets (addr+0xd0b7c0 .. +0xd0bbc0) ==
+0x10822f7c0 s _objc_msgSend$CGColor
+0x10822f7e0 s _objc_msgSend$CGImage
+0x10822f800 s _objc_msgSend$CGPointValue
+0x10822f820 s _objc_msgSend$GPUEndTime
+0x10822f840 s _objc_msgSend$GPUStartTime
+0x10822f860 s _objc_msgSend$IOBufferDuration
+0x10822f880 s _objc_msgSend$JSONObjectWithData:options:error:
+0x10822f8a0 s _objc_msgSend$URL
+0x10822f8c0 s _objc_msgSend$URLByAppendingPathComponent:
+0x10822f8e0 s _objc_msgSend$URLByDeletingLastPathComponent
+0x10822f900 s _objc_msgSend$URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:
+0x10822f920 s _objc_msgSend$URLFragmentAllowedCharacterSet
+0x10822f940 s _objc_msgSend$URLWithString:
+0x10822f960 s _objc_msgSend$URLsForDirectory:inDomains:
+
+    .space 0x4ac
+    .p2align 14
+    .section __DMsubsdk0W,__img
+    .p2align 14
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/subsdk0.patched.bin", 0x358000, 0x318000
+    .p2align 14
+    .section __TEXT,__dmsdkimg,regular,pure_instructions
+    .p2align 14
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin", 0x0, 0x664000
+    .space 0x5fc000
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin", 0xc60000, 0xa3684
+    .space 0x97c
+    .p2align 14
+== fixups / changed / cuts for sdk ==
+fixups: /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.fixups.tsv
+# PATCH_OFF	0xc60000
+# KEY_PAGE_OFF	0xc54000
+# KEY_PAGE_SIZE	0x4000
+# TEXT_END	0x662fd0
+# RO_OFF	0x663000
+# DATA_OFF	0xb2f000
+# KEY_K18_IDX	0
+# KEY_KTLS_IDX	1
+# KEY_KTLR_IDX	2
+# KEY_KGATE_IDX	3
+
+== every sdk.patched.bin under the runner temp ==
+stat: illegal option -- c
+usage: stat [-FLnq] [-f format | -l | -r | -s | -x] [-t timefmt] [file ...]
+--- /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin ( bytes)
+00000000: 0100 0000 1c30 6600 5030 6600 0000 0000  .....0f.P0f.....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+== generated embed assembly ==
+--- /Users/runner/work/_temp/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S
+// Generated by dm/ios/tools/gen_embed.py; do not edit
+    .section __TEXT,__dmmainimg,regular,pure_instructions
+    .p2align 14
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/main.patched.bin", 0x0, 0x4b0c000
+    .space 0x1fb4000
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/main.patched.bin", 0x6ac0000, 0x10f624
+    .space 0x9dc
+    .p2align 14
+    .section __DMmainW,__img
+    .p2align 14
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/main.patched.bin", 0x4b0c000, 0x1fb4000
+    .p2align 14
+    .section __TEXT,__dmsubsdk0img,regular,pure_instructions
+    .p2align 14
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/subsdk0.patched.bin", 0x0, 0x358000
+    .space 0x318000
+    .incbin "/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/subsdk0.patched.bin", 0x670000, 0x63b54
+
+staged bin now: /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin
+fea24dce040383d9ea5227b393d3d785390820c7  /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin
+00000000: 0100 0000 1c30 6600 5030 6600 0000 0000  .....0f.P0f.....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+== embed.S.o hunt (incl. home) ==
+== mtimes ==
+1797217233 13645444 /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin
+1797217690 1742 /Users/runner/work/_temp/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S
+== gates/obs tables ==
+--- /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.gates.tsv
+0xc7de10	cntpct	21	0x13bce0
+0xc7de58	cntpct	20	0x13bf9c
+0xc7de80	cntpct	20	0x13c3fc
+0xc7dea8	cntpct	0	0x13c634
+0xc7ded0	cntpct	0	0x13c6c8
+0xc7def8	cntpct	0	0x13c7c8
+0xc7df20	cntpct	0	0x13c880
+0xc7df48	cntpct	0	0x13c9b8
+--- /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.obs.tsv
+# BUILD_ID	190030518b5d64e5d87b84bc54661af9
+0x145da0	22	a9bc7bfd	VammManager::AllocateAddressRegion entry: the size in x2
+0x145efc	5399	f9000295	VammManager::AllocateAddressRegion: the new region's address in x21, stored through the out pointer
+0x146680	24	a9bc7bfd	VammManager::FreeAddressRegion entry: the address in x1
+0x13756c	25	2a1f03e3	StandardAllocator::Initialize(void *, size_t) entry: the size in x2, capped when the address in x1 is null
+0x137594	25	a9bd7bfd	StandardAllocator::Initialize(void *, size_t, bool) entry: the size in x2, capped when the address in x1 is null
+
+no ExeFS with subsdk0 found under GameFiles
+no ExeFS with sdk found under GameFiles
