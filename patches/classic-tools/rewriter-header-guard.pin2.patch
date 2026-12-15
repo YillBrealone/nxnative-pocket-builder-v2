@@ -1,8 +1,8 @@
 diff --git a/dm/tools/nso_code.py b/dm/tools/nso_code.py
-index d29e47ebb..93837004a 100644
+index d29e47ebb..6ae2fdf6d 100644
 --- a/dm/tools/nso_code.py
 +++ b/dm/tools/nso_code.py
-@@ -102,6 +102,26 @@ def data_blocks(img, text_end, md):
+@@ -102,6 +102,32 @@ def data_blocks(img, text_end, md):
          if e - s < DATA_MIN: continue
          undecodable = sum(1 for a in range(s, e, 4) if next(md.disasm_lite(bytes(img[a:a + 4]), a), None) is None)
          if undecodable * 4 > (e - s) // 4: out.append((s, e))
@@ -12,6 +12,12 @@ index d29e47ebb..93837004a 100644
 +    if not nro:
 +        out.append((0, 8))
 +        m0 = struct.unpack_from('<I', img, 4)[0] if len(img) >= 8 else -1
++        if not (0 <= m0 and m0 + 28 <= len(img) and bytes(img[m0:m0 + 4]) == b'MOD0'):
++            # The head word is not a MOD0 pointer (Lucky Tower Ultimate's sdk begins with
++            # branch stubs): find the header by its magic so every scan keeps off it all the
++            # same, whatever convention the head follows.
++            m0 = next((o for o in range(8, min(len(img) - 28, text_end), 4)
++                       if bytes(img[o:o + 4]) == b'MOD0'), -1)
 +        if 0 <= m0 and m0 + 28 <= len(img) and bytes(img[m0:m0 + 4]) == b'MOD0':
 +            dyn = struct.unpack_from('<6i', img, m0 + 4)[0]
 +            p, end, n = m0 + dyn, m0 + dyn, 0
@@ -30,27 +36,34 @@ index d29e47ebb..93837004a 100644
  
  
 diff --git a/dm/tools/patch_nso.py b/dm/tools/patch_nso.py
-index 61bfba3b8..95c91261c 100644
+index 61bfba3b8..59ac87d4d 100644
 --- a/dm/tools/patch_nso.py
 +++ b/dm/tools/patch_nso.py
-@@ -55,6 +55,11 @@ IMG = MOD.image
+@@ -55,6 +55,18 @@ IMG = MOD.image
  ORIG_TEXT = bytes(IMG[:MOD.text_end])   # the text as the file has it, before any cut or site: <name>.changed.tsv compares against it
  if not FAR: IMG.extend(bytes(bss))
  TEXT_END = MOD.text_end
 +# The loader's parse_dynamic reads the entry word, the MOD0 pointer at +4 and the header and dynamic table they name. Record what they are now (after relayout, before any cut or
 +# site) and the checks before the outputs are written make sure no pass rewrote them (nso_code.data_blocks keeps code scans off them; this catches the absolute-offset writers).
 +CONV_M0 = struct.unpack_from('<I', IMG, 4)[0] if TEXT_END >= 8 else -1
++CONV_HEAD_BY_MAGIC = False
++if not (0 <= CONV_M0 and CONV_M0 + 28 <= len(IMG) and bytes(IMG[CONV_M0:CONV_M0 + 4]) == b'MOD0'):
++    # The head word is not a MOD0 pointer either (Lucky Tower Ultimate's sdk): keep the words
++    # of the real header safe by finding it the way the loader repairs its lookup, by magic.
++    CONV_M0 = next((o for o in range(8, min(len(IMG) - 28, TEXT_END), 4)
++                    if bytes(IMG[o:o + 4]) == b'MOD0'), -1)
++    CONV_HEAD_BY_MAGIC = CONV_M0 >= 0
 +CONV_OK = 0 <= CONV_M0 and CONV_M0 + 28 <= len(IMG) and bytes(IMG[CONV_M0:CONV_M0 + 4]) == b'MOD0'
 +CONV_HEAD = bytes(IMG[CONV_M0:CONV_M0 + 28]) if CONV_OK else b''
  RO_OFF, DATA_OFF = MOD.segments[1][0], MOD.segments[2][0]
  if FAR:
      FILE_IMAGE_LEN = (len(IMG) + 0x3FFF) & ~0x3FFF
-@@ -1649,6 +1654,9 @@ if os.environ.get('DM_SPIN_LIST'):
+@@ -1649,6 +1661,9 @@ if os.environ.get('DM_SPIN_LIST'):
  
  os.makedirs(outdir, exist_ok=True)
  P = lambda ext: os.path.join(outdir, f'{NAME}.{ext}')
 +if CONV_OK:   # the words parse_dynamic reads survived relayout, cuts, sites, gates and reorders
-+    assert struct.unpack_from('<I', IMG, 4)[0] == CONV_M0, f'{NAME}: +4 no longer names MOD0 at {CONV_M0:#x} (it names {struct.unpack_from("<I", IMG, 4)[0]:#x})'
++    assert CONV_HEAD_BY_MAGIC or struct.unpack_from('<I', IMG, 4)[0] == CONV_M0, f'{NAME}: +4 no longer names MOD0 at {CONV_M0:#x} (it names {struct.unpack_from("<I", IMG, 4)[0]:#x})'
 +    assert bytes(IMG[CONV_M0:CONV_M0 + 28]) == CONV_HEAD, f'{NAME}: the MOD0 header at {CONV_M0:#x} was rewritten'
  patch = patch_front
  BACK_LEN = (len(patch_back) + 0x3FFF) & ~0x3FFF
