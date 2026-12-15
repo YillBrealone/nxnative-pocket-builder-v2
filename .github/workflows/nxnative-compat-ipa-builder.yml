@@ -172,7 +172,7 @@ jobs:
             python "$PB_ROOT/tools/ci_helpers.py" export-classic-compat \
               --repo-dir "$PWD/compat-repo" \
               --out-dir "$RUNNER_TEMP/tonton-classic-cache" \
-              --classic-pin 4bb2f47f9a2994b3cef1e0187f089504378c6b41
+              --classic-pin b5ac83de5c3c01ab30b3e0dbac8eaf32fe2f9b14
             CLASSIC_DIR="$(find "$RUNNER_TEMP/tonton-classic-cache" -maxdepth 1 -type d -name 'classic-*' -print -quit)"
             ln -s "$CLASSIC_DIR" "$PWD/engine-src"
             echo "SELECTED_RENDERER=legacy" >> "$GITHUB_ENV"
@@ -665,7 +665,7 @@ jobs:
             find "$DD" -name '*.o' 2>/dev/null | head -8
             find "$RUNNER_TEMP/GameFiles" -name '*.o' 2>/dev/null | head -8
             echo "== mtimes =="
-            for F in "$PS" "$RUNNER_TEMP/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S"; do
+            for F in "$PS" "$RUNNER_TEMP/tonton-classic-cache/classic-b5ac83de5c3c-v8/dm/ios/Gen/embed.S"; do
               [ -f "$F" ] && stat -f '%m %z %N' "$F"
             done
             find "$HOME" -iname '*embed*.o' -exec stat -f '%m %z %N' {} + 2>/dev/null | head -3

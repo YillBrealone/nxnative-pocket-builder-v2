@@ -109,6 +109,7 @@ _SHADER_STAMP_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-too
 _TYPED_OUTPUT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-typed-output-side-lib.patch"
 _MSAA_GUARD_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/legacy-msaa-guard.patch"
 _HEADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.patch"
+_HEADER_PATCH2 = Path(__file__).resolve().parents[1] / "patches/classic-tools/rewriter-header-guard.pin2.patch"
 
 
 def restore_ios_metal_tools(engine: Path) -> list[str]:
@@ -117,6 +118,10 @@ def restore_ios_metal_tools(engine: Path) -> list[str]:
     if not target.is_file():
         return []
     if "def tools(" in target.read_text(encoding="utf-8"):
+        return []
+    if not (engine / "dm/gfx/tools/dmsh_build.py").is_file() or \
+            "ios_metal.tools" not in (engine / "dm/gfx/tools/dmsh_build.py").read_text(encoding="utf-8"):
+        # A shader toolchain that never calls ios_metal.tools() needs no such function (b5ac83de-era).
         return []
     if not _TOOLS_PATCH.is_file():
         raise OverlayError(f"missing overlay patch {_TOOLS_PATCH}")
@@ -167,7 +172,11 @@ def restore_launcher_availability(engine: Path) -> list[str]:
     target = engine / "dm/ios/Sources/Launcher.swift"
     if not target.is_file():
         return []
-    if "launcherScrollBounce" in target.read_text(encoding="utf-8"):
+    text = target.read_text(encoding="utf-8")
+    if "launcherScrollBounce" in text:
+        return []
+    if "scrollBounceBehavior" not in text and "onChange(of:" not in text:
+        # A launcher that predates the iOS 17 calls compiles for iOS 16.1 as it is (b5ac83de-era).
         return []
     if not _LAUNCHER_PATCH.is_file():
         raise OverlayError(f"missing overlay patch {_LAUNCHER_PATCH}")
@@ -401,6 +410,9 @@ def restore_legacy_companion_maps(engine: Path) -> list[str]:
     text = target.read_text(encoding="utf-8")
     if "The legacy GPU companions" in text:
         return []
+    if '"$P/msl/$MSLDIR/$leaf=' in text:
+        # A packer that already maps each companion leaf (b5ac83de's build_ipa.sh) needs no overlay.
+        return []
     for anchor, prefix in ((_MSL_MAP_ANCHOR, "$P/msl/$MSLDIR"),
                            (_MSL_MAP_PROG_ANCHOR, "$P/msl/p$PN/$MSLDIR")):
         if text.count(anchor) != 1:
@@ -423,7 +435,11 @@ def restore_loader_force_dedupe(engine: Path) -> list[str]:
     target = engine / "dm/host/loader.c"
     if not target.is_file():
         return []
-    if "keeping the first" in target.read_text(encoding="utf-8"):
+    text = target.read_text(encoding="utf-8")
+    if "keeping the first" in text:
+        return []
+    if "force_entry_label" not in text:
+        # The dual-era registration shape the patch handles is absent at this pin (b5ac83de-era).
         return []
     if not _FORCE_DEDUPE_PATCH.is_file():
         raise OverlayError(f"missing overlay patch {_FORCE_DEDUPE_PATCH}")
@@ -477,14 +493,18 @@ def restore_rewriter_header_guard(engine: Path) -> list[str]:
         return []
     if not _HEADER_PATCH.is_file():
         raise OverlayError(f"missing overlay patch {_HEADER_PATCH}")
-    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_HEADER_PATCH)],
-                             cwd=engine, capture_output=True, text=True)
-    if applied.returncode != 0:
-        raise OverlayError(
-            "could not guard the module header in the classic tree: "
-            + (applied.stderr or applied.stdout).strip()[-400:]
-        )
-    return [nso_code, patch_nso]
+    errors = []
+    for patch in (_HEADER_PATCH, _HEADER_PATCH2):
+        if not patch.is_file():
+            continue
+        applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch)],
+                                 cwd=engine, capture_output=True, text=True)
+        if applied.returncode == 0:
+            return [nso_code, patch_nso]
+        errors.append(f"{patch.name}: " + (applied.stderr or applied.stdout).strip()[-300:])
+    raise OverlayError(
+        "could not guard the module header in the classic tree: " + " | ".join(errors)
+    )
 
 
 def restore_front_screenshot(engine: Path) -> list[str]:
