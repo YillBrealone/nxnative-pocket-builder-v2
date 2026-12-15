@@ -517,6 +517,25 @@ jobs:
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
 
+          # A12Z GPU fault isolation, exactly as the pocket-builder reference does its legacy
+          # (Metal 3 + BC fallback) builds: the legacy renderer hands submissions to the GPU in
+          # segments (DM_NVN_CUT, default 64 draws per segment), and on the A12Z that segmented
+          # buffer is what page-faults at the first real passes ("the last run faulted in a
+          # segmented command buffer" - the reference's own note). Bake DM_NVN_CUT=0 into the
+          # app environment so each submission stays whole; DM_NVN_PASSDUMP rides along so the
+          # fault frame's pass/binding state lands in the device log when needed.
+          if [[ "$SELECTED_RENDERER" == "legacy" ]]; then
+            HELP_TEXT="$(python scripts/build_ipa_from_nsp.py --help 2>&1 || true)"
+            if ! grep -q -- "--env-file" <<< "$HELP_TEXT"; then
+              echo "::error::A12Z GPU fault isolation requires this engine to support --env-file."
+              exit 1
+            fi
+            GPU_DIAG_ENV="$RUNNER_TEMP/nxnative-a12z-gpu-diagnostic.env"
+            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\n' > "$GPU_DIAG_ENV"
+            BUILD_ARGS+=(--env-file "$GPU_DIAG_ENV")
+            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP."
+          fi
+
           GAME_KB=$(du -sk "$GAME_DIR" 2>/dev/null | awk '{print $1}')
           GAME_BYTES=$(( ${GAME_KB:-0} * 1024 ))
           AVAIL_BYTES=$(( $(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}') * 1024 ))
