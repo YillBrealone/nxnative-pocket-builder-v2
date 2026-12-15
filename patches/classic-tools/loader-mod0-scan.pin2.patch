@@ -1,0 +1,34 @@
+diff --git a/dm/host/loader.c b/dm/host/loader.c
+index 99838ead4..1cc8f796d 100644
+--- a/dm/host/loader.c
++++ b/dm/host/loader.c
+@@ -52,11 +52,26 @@ static void tsd_check(void) {
+ }
+ 
+ static void build_symhash(module_t *m);
++// The head convention (entry branch at +0, the MOD0 offset at +4) is not universal: Lucky Tower Ultimate's
++// sdk image begins with branch stubs, and +4 read as the offset walked parse_dynamic off the map (CRASH
++// sig=11 at base + 0x14342df7, pc=parse_dynamic+0x30). Check the word against the image size and, when it
++// names no MOD0, find the header by its magic; a wrong dynamic offset then stays inside the image too.
+ static void parse_dynamic(module_t *m) {
+     uint32_t mod0 = *(uint32_t *)(m->base + 4);
+-    if (memcmp(m->base + mod0, "MOD0", 4)) die("%s: no MOD0", m->name);
+-    m->dyn = (const Elf64_Dyn *)(m->base + mod0 + *(int32_t *)(m->base + mod0 + 4));
+-    for (const Elf64_Dyn *d = m->dyn; d->d_tag; d++) switch (d->d_tag) {
++    if ((uint64_t)mod0 + 8 > m->size || memcmp(m->base + mod0, "MOD0", 4)) {
++        uint32_t found = 0;
++        for (uint32_t o = 8; o + 16 < m->size; o += 4)
++            if (!memcmp(m->base + o, "MOD0", 4)) { found = o; break; }
++        if (!found) die("%s: no MOD0 (head word %#x, image %#zx bytes)", m->name, mod0, m->size);
++        LOG("%s: no MOD0 pointer at +4 (%#x); found MOD0 at %#x", m->name, mod0, found);
++        mod0 = found;
++    }
++    int64_t dyn_at = (int64_t)mod0 + *(const int32_t *)(m->base + mod0 + 4);
++    if (dyn_at < 0 || dyn_at + (int64_t)sizeof(Elf64_Dyn) > (int64_t)m->size)
++        die("%s: MOD0 dynamic offset out of range (dynamic at %#llx, image %#zx bytes)",
++            m->name, (unsigned long long)dyn_at, m->size);
++    m->dyn = (const Elf64_Dyn *)(m->base + dyn_at);
++    for (const Elf64_Dyn *d = m->dyn; (const uint8_t *)(d + 1) <= m->base + m->size && d->d_tag; d++) switch (d->d_tag) {
+         case DT_SYMTAB: m->symtab = (const Elf64_Sym *)(m->base + d->d_un.d_ptr); break;
+         case DT_STRTAB: m->strtab = (const char *)(m->base + d->d_un.d_ptr); break;
+         case DT_INIT: m->init = d->d_un.d_ptr; break;

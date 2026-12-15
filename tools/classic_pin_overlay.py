@@ -102,6 +102,7 @@ _LAUNCHER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/l
 _LOADER_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-sdk-api.patch"
 _SHOT_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/front-screenshot.patch"
 _MOD0_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-mod0-scan.patch"
+_MOD0_PATCH2 = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-mod0-scan.pin2.patch"
 _SLIDE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-image-slide.patch"
 _FORCE_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/loader-force-dedupe.patch"
 _ERR_DEDUPE_PATCH = Path(__file__).resolve().parents[1] / "patches/classic-tools/hle-legacy-err-dedupe.patch"
@@ -228,19 +229,24 @@ def restore_loader_mod0_scan(engine: Path) -> list[str]:
     """
     target = engine / "dm/host/loader_legacy.inc"
     if not target.is_file():
+        # The b5ac83de-era loader keeps parse_dynamic in loader.c itself.
+        target = engine / "dm/host/loader.c"
+    if not target.is_file():
         return []
     if "found MOD0 at" in target.read_text(encoding="utf-8"):
         return []
-    if not _MOD0_PATCH.is_file():
-        raise OverlayError(f"missing overlay patch {_MOD0_PATCH}")
-    applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(_MOD0_PATCH)],
-                             cwd=engine, capture_output=True, text=True)
-    if applied.returncode != 0:
-        raise OverlayError(
-            "could not harden parse_dynamic in the classic tree: "
-            + (applied.stderr or applied.stdout).strip()[-400:]
-        )
-    return [target]
+    errors = []
+    for patch in (_MOD0_PATCH, _MOD0_PATCH2):
+        if not patch.is_file():
+            continue
+        applied = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch)],
+                                 cwd=engine, capture_output=True, text=True)
+        if applied.returncode == 0:
+            return [target]
+        errors.append(f"{patch.name}: " + (applied.stderr or applied.stdout).strip()[-300:])
+    raise OverlayError(
+        "could not harden parse_dynamic in the classic tree: " + " | ".join(errors)
+    )
 
 
 def restore_loader_image_slide(engine: Path) -> list[str]:

@@ -180,6 +180,24 @@ jobs:
 
           python "$PB_ROOT/tools/apply_pocket_upgrades.py" --engine-dir "$PWD/engine-src"
 
+          # Two classic-pin hardenings are required for Lucky Tower Ultimate to boot at all:
+          # parse_dynamic must survive an sdk whose head does not carry the MOD0 pointer (the
+          # game's sdk image begins with branch stubs; without the bound-and-repair fix the boot
+          # dies at parse_dynamic+0x30 and the app never launches), and the module head words
+          # must survive every rewriter code scan. Fail the build here rather than ship a
+          # doomed IPA.
+          python - "$PWD/engine-src" "$PB_ROOT" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(sys.argv[2]) / "tools"))
+          import classic_pin_overlay as cpo
+          engine = Path(sys.argv[1])
+          for fn in (cpo.restore_loader_mod0_scan, cpo.restore_rewriter_header_guard):
+              written = fn(engine)
+              print("classic pin guard:", fn.__name__, "->",
+                    ", ".join(str(p) for p in written) or "already present")
+          PY
+
       - name: "Debug: assembler self-test for pure_instructions incbin sections"
         if: inputs.debug_modules
         shell: bash
@@ -531,9 +549,9 @@ jobs:
               exit 1
             fi
             GPU_DIAG_ENV="$RUNNER_TEMP/nxnative-a12z-gpu-diagnostic.env"
-            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\n' > "$GPU_DIAG_ENV"
+            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\nDM_FPS_TARGET=30\n' > "$GPU_DIAG_ENV"
             BUILD_ARGS+=(--env-file "$GPU_DIAG_ENV")
-            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP."
+            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP; frame cap DM_FPS_TARGET=30."
           fi
 
           GAME_KB=$(du -sk "$GAME_DIR" 2>/dev/null | awk '{print $1}')
