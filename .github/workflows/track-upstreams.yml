@@ -107,16 +107,36 @@ jobs:
             --write
 
       - name: Validate candidate with L0 preflight
+        id: validate
         if: steps.track.outputs.changed == 'true'
         run: |
+          set -euo pipefail
+          # Our own consistency stays fatal; the engine-side port checks answer "is this candidate
+          # ready to propose?" — upstream moving out from under our editor patch is the tracker's
+          # normal detection, not an error, so it warns and suppresses the PR instead of going red.
           python3 tools/preflight.py
+          READY=true
+          port_check() {
+            local out
+            if ! out="$(python3 tools/apply_touch_editor.py --engine-dir "$1" --variant "$2" --check 2>&1)"; then
+              READY=false
+              echo "::warning title=Candidate not ready::the Touch Controls Editor patch does not apply to ${{ steps.track.outputs.new_sha }} — it needs a port to the new upstream first. No candidate PR was opened."
+              echo "$out" | head -15
+              return 0
+            fi
+            if ! out="$(python3 tools/apply_pocket_upgrades.py --engine-dir "$1" --no-romfs-hook 2>&1)"; then
+              READY=false
+              echo "::warning title=Candidate not ready::the pocket-upgrades patches do not apply to ${{ steps.track.outputs.new_sha }} — they need a port to the new upstream first. No candidate PR was opened."
+              echo "$out" | head -15
+              return 0
+            fi
+          }
           if [[ "${{ matrix.track }}" == "nx2apple" ]]; then
             echo "Verifying Touch Controls Editor patch clean applicability on new NX2Apple pin..."
             git clone --depth=1 "https://github.com/LNPANDY/NX2Apple.git" /tmp/nx2-verify
             git -C /tmp/nx2-verify checkout -q "${{ steps.track.outputs.new_sha }}"
             (cd /tmp/nx2-verify && python3 tools/engine.py sync)
-            python3 tools/apply_touch_editor.py --engine-dir /tmp/nx2-verify/engine --variant nx2apple --check
-            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/nx2-verify/engine --no-romfs-hook
+            port_check /tmp/nx2-verify/engine nx2apple
             rm -rf /tmp/nx2-verify
           fi
           if [[ "${{ matrix.track }}" == "compat" ]]; then
@@ -125,13 +145,13 @@ jobs:
             git -C /tmp/compat-heal-verify remote add origin "https://github.com/widmonstertony/nxnative.git"
             git -C /tmp/compat-heal-verify fetch --depth=1 -q origin "${{ steps.track.outputs.new_sha }}"
             git -C /tmp/compat-heal-verify checkout -q FETCH_HEAD
-            python3 tools/apply_touch_editor.py --engine-dir /tmp/compat-heal-verify --variant auto --check
-            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/compat-heal-verify --no-romfs-hook
+            port_check /tmp/compat-heal-verify auto
             rm -rf /tmp/compat-heal-verify
           fi
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
 
       - name: Open or update candidate pull request (manual review required)
-        if: steps.track.outputs.changed == 'true'
+        if: steps.track.outputs.changed == 'true' && steps.validate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_TRACK_TOKEN || secrets.GITHUB_TOKEN }}
           TRACK_TOKEN_SET: ${{ secrets.UPSTREAM_TRACK_TOKEN != '' }}
@@ -225,3 +245,8 @@ jobs:
             exit 1
           fi
           rm -f "$BODY_FILE"
+
+      - name: Candidate withheld (needs a port first)
+        if: steps.track.outputs.changed == 'true' && steps.validate.outputs.ready != 'true'
+        run: |
+          echo "::notice title=Candidate withheld::upstream moved to ${{ steps.track.outputs.new_sha }} but our patch set needs a port to it first; the pin stays unchanged and no PR was opened (see the warning above)."
