@@ -379,7 +379,7 @@ SWIZZLE_OLD = """    // Channel swizzle: the view's if set, otherwise the one fr
         if (sw[c] != MTLTextureSwizzleRed + c) need_sw = 1;
     }
     if (format_swizzle) { static unsigned reports; int changed = 0; for (int c = 0; c < 4; c++) changed |= format_sw[c] != NVN_SWZ_R + c;
-        if (changed && reports++ < 16) MLOG("[color] 格式通道修正 tid=%d nvn=%#x view=%#x 最终=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
+        if (changed && reports++ < 16) MLOG("[color] \u683c\u5f0f\u901a\u9053\u4fee\u6b63 tid=%d nvn=%#x view=%#x \u6700\u7ec8=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
 """
 
 SWIZZLE_NEW = """    // Channel swizzle: the view's if set, otherwise the one from texture building; identity builds no view (SMBW's font cache is (1 1 1 R): without the swizzle glyphs become white blocks)
@@ -406,7 +406,7 @@ SWIZZLE_NEW = """    // Channel swizzle: the view's if set, otherwise the one fr
         if (sw[c] != MTLTextureSwizzleRed + c) need_sw = 1;
     }
     if (format_swizzle) { static unsigned reports; int changed = 0; for (int c = 0; c < 4; c++) changed |= format_sw[c] != MTLTextureSwizzleRed + c;
-        if (changed && reports++ < 16) MLOG("[color] 格式通道修正 tid=%d nvn=%#x view=%#x 最终=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
+        if (changed && reports++ < 16) MLOG("[color] \u683c\u5f0f\u901a\u9053\u4fee\u6b63 tid=%d nvn=%#x view=%#x \u6700\u7ec8=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
 """
 
 SWIZZLE_MARKER = "swz_nvn_to_mtl"
