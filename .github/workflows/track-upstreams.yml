@@ -210,18 +210,18 @@ jobs:
           3. **Manual review**: Merge manually once satisfied.
           EOF
 
-          EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          BODY="$(cat "$BODY_FILE")"
+          # Plain REST, not `gh pr ...`: gh's pr commands answer GraphQL queries that read the
+          # viewer's login, which needs the `read:org` scope a repo+workflow token (rightly) lacks.
+          # The REST pulls endpoints need only the token's own scopes.
+          EXISTING_PR="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY%/*}:${BRANCH}&base=main&state=open" --jq '.[0].number // empty')"
           if [[ -n "$EXISTING_PR" ]]; then
-            run_step "updating candidate PR #${EXISTING_PR}" gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+            run_step "updating candidate PR #${EXISTING_PR}" gh api --method PATCH "repos/${GITHUB_REPOSITORY}/pulls/${EXISTING_PR}" -f title="$TITLE" -f body="$BODY"
             echo "Updated existing candidate PR #${EXISTING_PR}."
-          elif ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE" >> "$LOG" 2>&1; then
-            if grep -qi "not permitted to create or approve pull requests" "$LOG"; then
-              echo "::error title=GitHub Actions may not open pull requests::the pin is pushed to ${BRANCH}, but the repository does not allow GitHub Actions to create pull requests, so no PR was opened. Enable Settings > Actions > General > Workflow permissions > 'Allow GitHub Actions to create and approve pull requests', or open the PR by hand."
-              echo "::notice title=Open the candidate PR by hand::https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
-            else
-              echo "::error::gh pr create failed for ${BRANCH}"
-              emit_tail
-            fi
+          elif ! gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls" -f head="$BRANCH" -f base=main -f title="$TITLE" -f body="$BODY" >> "$LOG" 2>&1; then
+            echo "::error::creating the candidate PR for ${BRANCH} failed"
+            echo "::notice title=Open the candidate PR by hand::https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+            emit_tail
             exit 1
           fi
           rm -f "$BODY_FILE"
