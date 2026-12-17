@@ -383,10 +383,11 @@ SWIZZLE_OLD = """    // Channel swizzle: the view's if set, otherwise the one fr
 """
 
 SWIZZLE_NEW = """    // Channel swizzle: the view's if set, otherwise the one from texture building; identity builds no view (SMBW's font cache is (1 1 1 R): without the swizzle glyphs become white blocks)
-    // NVN names its swizzle sources ZERO ONE R G B A = 0..5 while MTLTextureSwizzle names them Red Green Blue Alpha Zero One = 0..5. Every source code is
-    // translated into Metal's order here: the identity mapping once reached MTLTextureSwizzleChannelsMake as Blue Alpha Zero One, so every sampled texture
-    // came out channel-scrambled, and a three-component one (RG11B10Float, which has no alpha to give) faulted the GPU on every sample - Lucky Tower
-    // Ultimate drew its menu black with the music playing. Zero and One stay legal outputs; only a channel select is remapped through the format below.
+    // NVN names its swizzle sources ZERO ONE R G B A = 0..5. The engine's own
+    // dm/gfx/tex/nvn_fmt_mtl.h carries the MTLTextureSwizzle values in the same
+    // ZERO ONE R G B A order (Zero=0 One=1 Red=2..Alpha=5), so the table below is
+    // defensive translation by name; only a channel select is remapped through the
+    // format map, and Zero and One stay legal outputs.
     static const uint8_t swz_nvn_to_mtl[6] = { MTLTextureSwizzleZero, MTLTextureSwizzleOne, MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha };
     uint8_t sw[4] = {MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha}; int need_sw = 0;
     if (r.has_v && r.v.set_swizzle) for (int c = 0; c < 4; c++) sw[c] = (uint8_t)(r.v.swz[c] < 6 ? swz_nvn_to_mtl[r.v.swz[c]] : MTLTextureSwizzleRed + c);
@@ -402,7 +403,8 @@ SWIZZLE_NEW = """    // Channel swizzle: the view's if set, otherwise the one fr
         for (int c = 0; c < 4; c++) format_sw[c] = (uint8_t)(nvn_sw[c] < 6 ? swz_nvn_to_mtl[nvn_sw[c]] : MTLTextureSwizzleRed + c);
     }
     for (int c = 0; c < 4; c++) {
-        if (sw[c] <= MTLTextureSwizzleAlpha) sw[c] = format_sw[sw[c]];   // a channel select reads where the format stores it; Zero and One pass through
+        if (sw[c] > MTLTextureSwizzleAlpha) sw[c] = (uint8_t)(MTLTextureSwizzleRed + c);   // raw codes 6/7 have no Metal source
+        if (sw[c] >= MTLTextureSwizzleRed) sw[c] = format_sw[sw[c] - MTLTextureSwizzleRed];   // a channel select reads where the format stores it; Zero and One pass through
         if (sw[c] != MTLTextureSwizzleRed + c) need_sw = 1;
     }
     if (format_swizzle) { static unsigned reports; int changed = 0; for (int c = 0; c < 4; c++) changed |= format_sw[c] != MTLTextureSwizzleRed + c;

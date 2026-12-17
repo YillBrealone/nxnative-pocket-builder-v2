@@ -541,7 +541,11 @@ jobs:
           # buffer is what page-faults at the first real passes ("the last run faulted in a
           # segmented command buffer" - the reference's own note). Bake DM_NVN_CUT=0 into the
           # app environment so each submission stays whole; DM_NVN_PASSDUMP rides along so the
-          # fault frame's pass/binding state lands in the device log when needed.
+          # fault frame's pass/binding state lands in the device log when needed. DM_RES_CHECK=1
+          # makes the renderer name any texture/buffer the shader reads through the argument
+          # block that is not in its residency set (the leading page-fault suspect class), and
+          # DM_NVN_TEXINFO=1920x1080 logs storage/pool/layout details of exactly the render
+          # targets the faulting passes sample. Both are first-40 diagnostics, cheap to keep on.
           if [[ "$SELECTED_RENDERER" == "legacy" ]]; then
             HELP_TEXT="$(python scripts/build_ipa_from_nsp.py --help 2>&1 || true)"
             if ! grep -q -- "--env-file" <<< "$HELP_TEXT"; then
@@ -549,9 +553,9 @@ jobs:
               exit 1
             fi
             GPU_DIAG_ENV="$RUNNER_TEMP/nxnative-a12z-gpu-diagnostic.env"
-            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\nDM_FPS_TARGET=30\n' > "$GPU_DIAG_ENV"
+            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\nDM_FPS_TARGET=30\nDM_RES_CHECK=1\nDM_NVN_TEXINFO=1920x1080\n' > "$GPU_DIAG_ENV"
             BUILD_ARGS+=(--env-file "$GPU_DIAG_ENV")
-            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP; frame cap DM_FPS_TARGET=30."
+            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP; frame cap DM_FPS_TARGET=30; residency gaps DM_RES_CHECK=1; faulting-size texture detail DM_NVN_TEXINFO=1920x1080."
           fi
 
           GAME_KB=$(du -sk "$GAME_DIR" 2>/dev/null | awk '{print $1}')
