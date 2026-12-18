@@ -1,16 +1,16 @@
 {
   "schema": 2,
-  "updated_at": "2026-12-09",
+  "updated_at": "2026-12-18",
   "tracks": {
     "nx2apple": {
       "label": "NX2Apple Patched (iPhone 15 Pro / M1+ Metal 4)",
       "repository": "LNPANDY/NX2Apple",
       "branch": "main",
       "workflow_pins": {
-        "nx2apple": "ac663b465aa9799ba47e27d9771c91c4883b9aef"
+        "nx2apple": "c2a619b3b56dee88531f14936442a29f1d8e1acd"
       },
       "upstream_nxnative_pin": {
-        "nx2apple": "12809b7d0fa15027d4243ce8fa81b5f035e37096"
+        "nx2apple": "4a226034aec17df6577aa6a1b7dd2e41eddb97aa"
       },
       "tracking_policy": "daily_candidate_pr_manual_merge",
       "notes": "Primary iPhone 15 Pro+ / Apple Silicon Metal 4 engine with fork patch queue and in-game Touch Controls Layout Editor.",
