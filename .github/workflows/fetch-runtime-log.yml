@@ -11,9 +11,14 @@ on:
   workflow_dispatch:
     inputs:
       file_id:
-        description: "TempFile file id (the short id in the file's URL)"
-        required: true
+        description: "TempFile file id (the short id in the file's URL); unused when url is given"
+        required: false
         type: string
+      url:
+        description: "Direct https link to the log file itself (any file host that serves the bytes); takes precedence over file_id"
+        required: false
+        type: string
+        default: ""
       pattern:
         description: "Only lines matching this regular expression"
         required: false
@@ -40,6 +45,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Find the download route
+        if: ${{ inputs.url == '' }}
         shell: bash
         env:
           FILE_ID: ${{ inputs.file_id }}
@@ -76,6 +82,7 @@ jobs:
           true
 
       - name: Read the page's own code
+        if: ${{ inputs.url == '' }}
         shell: bash
         run: |
           set -uo pipefail
@@ -108,6 +115,7 @@ jobs:
           true
 
       - name: Download the log
+        if: ${{ inputs.url == '' }}
         shell: bash
         env:
           FILE_ID: ${{ inputs.file_id }}
@@ -150,6 +158,33 @@ jobs:
           size="$(wc -c < log/body.txt | tr -d ' ')"
           if [ "${size}" -lt 1024 ]; then
             echo "::error title=runtime log::the file route returned ${size} byte(s)"
+            head -c 400 log/body.txt
+            exit 1
+          fi
+          echo "::notice title=runtime log::the log holds $(wc -l < log/body.txt | tr -d ' ') line(s) and ${size} byte(s)"
+
+      - name: Download the log from the direct link
+        if: ${{ inputs.url != '' }}
+        shell: bash
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -uo pipefail
+          set +e
+          mkdir -p log
+          curl -sS -L --max-time 300 -A "Mozilla/5.0" -o log/body.txt "${URL}"
+          # Hosts like tmpfiles.org wrap the file in a page and mint a fresh download
+          # link per view: when the answer is that page, follow its own file link.
+          if head -c 400 log/body.txt | grep -a -qi -E '<html|<!DOCTYPE'; then
+            link="$(grep -a -h -o -E 'https://[^"'"'"'<> ]+/dl(/|%2F)[^"'"'"'<> ]+' log/body.txt 2>/dev/null | head -n 1)"
+            if [ -n "${link}" ]; then
+              echo "::notice title=runtime log::the link is a page; following its file route"
+              curl -sS -L --max-time 300 -A "Mozilla/5.0" -o log/body.txt "${link}"
+            fi
+          fi
+          size="$(wc -c < log/body.txt | tr -d ' ')"
+          if [ "${size}" -lt 1024 ]; then
+            echo "::error title=runtime log::the direct link returned ${size} byte(s)"
             head -c 400 log/body.txt
             exit 1
           fi

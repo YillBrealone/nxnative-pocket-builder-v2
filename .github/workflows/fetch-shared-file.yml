@@ -1,0 +1,185 @@
+name: Fetch a shared file (browser diagnostics)
+
+# fetch-runtime-log.yml asks the host's API for a download code with plain curl.
+# When the host fronts its pages with a browser challenge, that fetch receives
+# the challenge instead of the page and no token can be read. This workflow
+# drives a real browser: the page passes the challenge on its own, its script
+# prepares the download, and the file arrives as a browser download.
+#
+# It only reads: it never rebuilds, and it never writes to the repository.
+
+on:
+  push:
+    paths:
+      - ".fetch-shared-file.trigger"
+  workflow_dispatch:
+    inputs:
+      file_ids:
+        description: "TempFile file ids to fetch (space separated)"
+        required: true
+        type: string
+      pattern:
+        description: "Only lines matching this regular expression"
+        required: false
+        type: string
+        default: "\\[RED\\]|error|fail|fault|crash|panic|abort|assert|boot|profile|entry|GPU|Metal|MDIE|SIG|exception|watchdog|timeout|kill"
+      limit:
+        description: "How many matching lines to report per file"
+        required: false
+        type: string
+        default: "80"
+      head:
+        description: "How many lines of the beginning of each log to report"
+        required: false
+        type: string
+        default: "80"
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    name: Download the file and report its lines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+
+      - name: Read the trigger file
+        shell: bash
+        env:
+          IN_IDS: ${{ inputs.file_ids }}
+          IN_PATTERN: ${{ inputs.pattern }}
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_HEAD: ${{ inputs.head }}
+        run: |
+          set -euo pipefail
+          ids="${IN_IDS:-}"; pattern="${IN_PATTERN:-}"; limit="${IN_LIMIT:-}"; head="${IN_HEAD:-}"
+          if [ -f .fetch-shared-file.trigger ]; then
+            . ./.fetch-shared-file.trigger
+            ids="${ids:-${FILE_IDS:-}}"; pattern="${pattern:-${PATTERN:-}}"
+            limit="${limit:-${LIMIT:-}}"; head="${head:-${HEAD:-}}"
+          fi
+          {
+            echo "FILE_IDS=${ids}"
+            echo "PATTERN=${pattern:-\[RED\]|error|fail|fault|crash|panic|abort|assert|boot|profile|entry|GPU|Metal|MDIE|SIG|exception|watchdog|timeout|kill}"
+            echo "LIMIT=${limit:-80}"
+            echo "HEAD=${head:-80}"
+          } >> "$GITHUB_ENV"
+          [ -n "${ids}" ] || echo "::error title=fetched::no file ids to fetch"
+
+      - name: Drive a browser through the host's own page
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          npm i --no-save playwright > /tmp/npm.log 2>&1 || echo "::error title=fetched::npm i exited $? $(tail -c 200 /tmp/npm.log | tr '\n' ' ')"
+          npx playwright install chromium --with-deps > /tmp/pwi.log 2>&1 || echo "::error title=fetched::install exited $? $(tail -c 200 /tmp/pwi.log | tr '\n' ' ')"
+          mkdir -p shared
+          node <<'JS' || echo "::error title=fetched::node exited $?"
+          const { chromium } = require('playwright');
+          const fs = require('fs');
+          const path = require('path');
+
+          async function grab(id) {
+            const browser = await chromium.launch();
+            const page = await browser.newPage();
+            await page.goto('https://tempfile.org/' + id, {
+              waitUntil: 'domcontentloaded', timeout: 120000,
+            });
+            // The host may answer with a browser challenge first: wait it out.
+            const download = page.waitForEvent('download', { timeout: 45000 });
+            for (let i = 0; i < 20; i++) {
+              const title = (await page.title()) || '';
+              if (!/just a moment/i.test(title)) break;
+              await page.waitForTimeout(2000);
+            }
+            console.log('::notice title=fetched::' + id + ' page title: ' + (await page.title() || '(none)').replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A'));
+            let got;
+            try {
+              got = await download;
+            } catch (e) {
+              // The page's own countdown may have expired: press its control.
+              for (const label of ['Retry download', 'Download']) {
+                try {
+                  await page.getByText(label, { exact: false }).first().click({ timeout: 5000 });
+                  break;
+                } catch (e2) { /* try the next label */ }
+              }
+              got = await page.waitForEvent('download', { timeout: 45000 });
+            }
+            const name = (await got.suggestedFilename()) || (id + '.txt');
+            const dest = path.join('shared', name.replace(/[/\\]/g, '_'));
+            await got.saveAs(dest);
+            const size = fs.statSync(dest).size;
+            console.log('::notice title=fetched::' + name + ' = ' + size + ' byte(s) from ' + id);
+            await browser.close();
+          }
+
+          (async () => {
+            console.log('::notice title=fetched::node started');
+            for (const id of process.env.FILE_IDS.split(/[\s,]+/).filter(Boolean)) {
+              try {
+                await grab(id);
+              } catch (e) {
+                const msg = String((e && e.message) || e).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+                console.log('::error title=fetched::' + id + ': ' + msg);
+              }
+            }
+          })();
+          JS
+          cp /tmp/npm.log /tmp/pwi.log . 2>/dev/null || true
+          echo "downloaded: $(ls -la shared/ | tail -n +2 | wc -l | tr -d ' ') file(s)"
+
+      - name: Report the logs' lines
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          for f in shared/*; do
+            [ -f "$f" ] || continue
+            name="$(basename "$f")"
+            total="$(wc -l < "$f" | tr -d ' ')"
+            echo "::notice title=${name}::the log holds ${total} line(s)"
+            {
+              echo "### ${name}: the first ${HEAD} line(s)"
+              head -n "${HEAD}" "$f" | cut -c1-500
+              echo "### ${name}: the last 30 line(s)"
+              tail -n 30 "$f" | cut -c1-500
+            } > /tmp/edges.txt
+            split -l 25 /tmp/edges.txt /tmp/edges.part. || true
+            for part in /tmp/edges.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+            grep -a -E -- "${PATTERN}" "$f" > /tmp/matches.txt || true
+            count="$(wc -l < /tmp/matches.txt | tr -d ' ')"
+            echo "::notice title=${name}::${count} line(s) match /${PATTERN}/; the first ${LIMIT} are below"
+            head -n "${LIMIT}" /tmp/matches.txt | cut -c1-500 > /tmp/m2.txt
+            split -l 25 /tmp/m2.txt /tmp/m.part. || true
+            for part in /tmp/m.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+            sed -E 's/0x[0-9a-fA-F]+/HEX/g; s/[0-9]+/N/g' "$f" | cut -c1-120 | sort | uniq -c | sort -rn | head -n 40 > /tmp/shapes.txt
+            split -l 25 /tmp/shapes.txt /tmp/s.part. || true
+            for part in /tmp/s.part.*; do
+              [ -f "$part" ] || continue
+              echo "::notice title=${name}::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+              rm -f "$part"
+            done
+          done
+          true
+
+      - name: Keep the logs as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        with:
+          name: shared-files
+          path: |
+            shared/
+            npm.log
+            pwi.log
+          if-no-files-found: ignore

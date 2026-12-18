@@ -38,6 +38,10 @@ COMPAT_MODERN = COMPAT_PATCH_DIR / "compat-modern.patch"
 COMPAT_CLASSIC = COMPAT_PATCH_DIR / "compat-classic.patch"
 COMPAT_CLASSIC_MENU = COMPAT_PATCH_DIR / "compat-classic-menu.patch"
 COMPAT_LEGACY_INC = COMPAT_PATCH_DIR / "compat-legacy-inc.patch"
+# The same editor host, rebased onto the classic export of the 4bb2f47f pin. The pin's
+# DmGamepad_legacy.inc drifted two lines around the panel declaration, so the old patch only
+# landed with fuzz; this one is regenerated against the pin and applies strictly.
+COMPAT_PIN_LEGACY_INC = COMPAT_PATCH_DIR / "compat-pin-legacy-inc.patch"
 
 # Files the Classic edition ships whole (no anchors to patch): the in-game Settings sheet and the small env.txt
 # writer it shares with the pad. They are copied, so a future edit never depends on matching a patch context.
@@ -55,6 +59,221 @@ NX2APPLE_MARKERS = {
     "dm/ios/Sources/DmGameMenu.h": "dm_pad_edit_offered",
     "dm/ios/Sources/GameMenu.swift": "Edit Touch Layout",
 }
+
+# The classic export moved from b5ac83de to 4bb2f47f, and that tree ships its own in-game menu:
+# GameMenu.swift, DmGameMenu.h and the dm_pad_custom_* / dm_pad_tap_* API. Copying our classic
+# menu over it would discard upstream's work (Take Screenshot, Touch controls, PrewarmUpload, the
+# settings sliders), and it would not compile either, because our copy calls dm_pad_layout_* and the
+# pad editor C functions that upstream's DmGamepad does not have under those names.
+#
+# So on that tree we graft instead of replace: add the "Edit Touch Layout" row that our editor
+# needs, and leave everything else upstream's. The row is inserted right after the Controls
+# section's rows, which is where our own menu put it.
+GRAFT_ROW_ANCHOR = """    if !placed && !controls.isEmpty { items.insert(UIMenu(options: .displayInline, children: controls), at: 0) }
+"""
+GRAFT_ROW_ADDITION = """    // Pocket Builder: open the Touch Controls Layout Editor (DmPadEditorRuntime.inc) from this menu.
+    if dm_pad_edit_offered() {
+        let editLayout = UIAction(title: "Edit Touch Layout") { _ in dm_pad_edit_begin() }
+        let row = UIMenu(options: .displayInline, children: [editLayout])
+        items.insert(row, at: min(1, items.count))
+    }
+"""
+
+
+# The row calls two C functions the classic host used to get from compat-classic.patch (which edited the
+# b5ac83de DmGamepad.m and does not apply to the pin's DmGamepad_legacy.inc). Define them beside the
+# layout API the pin already exports, so GameMenu.swift and the bridging header see them.
+EDIT_API_ANCHOR = """void dm_pad_layout_set(int layout) { if (dm_pad_layout_offered(layout)) [g_view setPadLayout:layout]; }
+"""
+EDIT_API_ADDITION = """
+// Pocket Builder: the in-game menu's "Edit Touch Layout" row (GameMenu.swift, grafted above) opens the editor
+// from here. Offered when the pad is on screen and not in Tap, where the editor has nothing to draw.
+bool dm_pad_edit_offered(void) { return g_view != nil && [g_view padLayout] != 2; }
+void dm_pad_edit_begin(void) { [g_view padEditBeginUI]; }
+"""
+
+# Upstream's menu drives the pad through nine C functions (DmGameMenu.h: scale, opacity, the per-group
+# show/hide toggles, custom-offered / custom-changed / custom-reset). The modern DmGamepad.m branch
+# defines them next to its own state; DmGamepad_legacy.inc -- the host this pin's 16.1/17.0 Metal 3
+# build compiles -- never had them, so GameMenu.o fails the link with nine undefined symbols. Define
+# them here: scale and opacity ride on the editor's saved DmPadEditState (the cards agree with the
+# menu), the group toggles live in g_menu_show / DmPadShow (the key the modern branch uses).
+MENU_HELPERS_ANCHOR = """@interface DmGamepad : UIView
+"""
+MENU_HELPERS_ADDITION = """// Pocket Builder: the in-game menu's Touch controls section (GameMenu.swift) hides groups of controls
+// through the C API at the end of this file. The four slots are left stick, D-pad, right stick, L3 / R3.
+static BOOL g_menu_show[4] = {YES, YES, YES, YES};
+static BOOL g_menu_swap_face = NO;   // A/B and X/Y swapped on the touch diamond (the modern front's own key)
+static BOOL menu_group_on(int g) { return g < 0 || g > 3 || g_menu_show[g]; }
+static BOOL menu_hide_key(int b) {   // the D-pad's four directions and the L3 / R3 clicks
+    if (b == B_LEFT || b == B_UP || b == B_RIGHT || b == B_DOWN) return !menu_group_on(1);
+    if (b == B_LS || b == B_RS) return !menu_group_on(3);
+    return NO;
+}
+static void menu_load_prefs(void) {
+    static BOOL once; if (once) return; once = YES;
+    NSArray *show = [NSUserDefaults.standardUserDefaults arrayForKey:@"DmPadShow"];
+    if (show.count == 4) for (int i = 0; i < 4; i++) g_menu_show[i] = [show[i] intValue] != 0;
+    g_menu_swap_face = [NSUserDefaults.standardUserDefaults boolForKey:@"DmPadSwapFace"];
+}
+static void menu_save_prefs(void) {
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:4];
+    for (int i = 0; i < 4; i++) [a addObject:@(g_menu_show[i] ? 1 : 0)];
+    [NSUserDefaults.standardUserDefaults setObject:a forKey:@"DmPadShow"];
+}
+@interface DmGamepad : UIView
+"""
+
+LAYOUT_HOOK_ANCHOR = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
+    _ring.hidden = _knob.hidden = _tap;
+"""
+LAYOUT_HOOK_ADDITION = """    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full) || menu_hide_key(b);
+    _ring.hidden = _knob.hidden = _tap || !menu_group_on(0);
+"""
+
+# The modern front swaps A/B and X/Y with one XOR in its facePos (DmGamepad.m: "Switch positions <->
+# Xbox positions"). The legacy facePos keeps each key's own editor item after the geometry lookup, so
+# the XOR belongs in that lookup alone: the labels and the fired bits travel with their keys.
+FACE_SWAP_ANCHOR = """    dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)b);
+"""
+FACE_SWAP_ADDITION = """    dm_face_offset offset = dm_face_layout_offset(&_faceLayout, (unsigned)(g_menu_swap_face ? b ^ 1 : b));   // B_A<->B_B, B_X<->B_Y: Switch positions <-> Xbox positions
+"""
+
+# The C side calls applyLayout (the layer visibility pass); the class defines it but its @interface
+# did not declare it for callers outside the implementation.
+INTERFACE_DECL_ANCHOR = """- (void)padEditGeometryChanged;
+"""
+INTERFACE_DECL_ADDITION = """- (void)padEditGeometryChanged;
+- (void)applyLayout;
+"""
+
+MENU_API_ADDITION = """
+// Pocket Builder: the in-game menu's "Touch controls" rows (GameMenu.swift, DmGameMenu.h). Scale and
+// opacity ride on the editor's saved state so the cards and the menu agree; the group toggles are the
+// g_menu_show slots above and DmPadShow in NSUserDefaults (the modern front's own key).
+int dm_pad_scale(void) { menu_load_prefs(); return g_view ? (int)([g_view padEditState].scale * 100 + 0.5) : 100; }
+void dm_pad_scale_set(int pct) {
+    if (!g_view || pct < 40 || pct > 400) return;
+    [[g_view padEditState] setScale:pct / 100.0];
+    [[g_view padEditState] save];
+    [g_view padEditGeometryChanged];
+}
+int dm_pad_opacity(void) { menu_load_prefs(); return g_view ? (int)([g_view padEditState].opacity * 100 + 0.5) : 100; }
+void dm_pad_opacity_set(int pct) {
+    if (!g_view || pct < 15 || pct > 100) return;
+    [[g_view padEditState] setOpacity:pct / 100.0];
+    [[g_view padEditState] save];
+    [g_view padEditApplyOpacity];
+}
+bool dm_pad_control_shown(int control) { menu_load_prefs(); return menu_group_on(control); }
+void dm_pad_control_set(int control, bool on) {
+    if (control < 0 || control > 3) return;
+    menu_load_prefs();
+    if (g_menu_show[control] == (BOOL)on) return;
+    g_menu_show[control] = on;
+    menu_save_prefs();
+    [g_view applyLayout];
+}
+bool dm_pad_tap(void) { return g_view && [g_view padLayout] == 2; }
+bool dm_pad_tap_offered(void) { return dm_opmode() == 0; }
+void dm_pad_tap_set(bool on) { if (g_view) [g_view setPadLayout:(on ? 2 : 0)]; }
+bool dm_pad_swap_face(void) { menu_load_prefs(); return g_menu_swap_face; }
+void dm_pad_swap_face_set(bool on) {
+    menu_load_prefs();
+    if (g_menu_swap_face == (BOOL)on) return;
+    g_menu_swap_face = on;
+    if (on) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"DmPadSwapFace"];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DmPadSwapFace"];
+    if (g_view) [g_view padEditGeometryChanged];
+}
+bool dm_pad_custom_offered(void) { return dm_pad_edit_offered(); }
+bool dm_pad_custom_changed(void) {
+    menu_load_prefs();
+    if (g_menu_swap_face) return YES;
+    for (int i = 0; i < 4; i++) if (!g_menu_show[i]) return YES;
+    return g_view && [[g_view padEditState] hasEdits];
+}
+void dm_pad_custom_reset(void) {
+    menu_load_prefs();
+    for (int i = 0; i < 4; i++) g_menu_show[i] = YES;
+    g_menu_swap_face = NO;
+    for (NSString *k in @[@"DmPadShow", @"DmPadSwapFace"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
+    if (g_view) {
+        DmPadEditState *state = [g_view padEditState];
+        [state resetAll:YES];
+        [state setScale:1];
+        [state setOpacity:1];
+        [state save];
+        [g_view applyLayout];
+        [g_view padEditApplyOpacity];
+        [g_view padEditGeometryChanged];
+    }
+}
+"""
+
+BRIDGE_ANCHOR = """#import "DmGameMenu.h"
+"""
+BRIDGE_ADDITION = """#import "DmGameMenu.h"
+// Pocket Builder: the Touch Controls Layout Editor's entry points (DmGamepad_legacy.inc), called by the
+// grafted "Edit Touch Layout" row in GameMenu.swift.
+bool dm_pad_edit_offered(void);
+void dm_pad_edit_begin(void);
+"""
+
+
+def bridge_editor_api(engine_dir: Path) -> list[str]:
+    """Export the editor entry points and the menu's pad API from the classic host; let Swift see them."""
+    done: list[str] = []
+    inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
+    if inc.is_file():
+        text = inc.read_text(encoding="utf-8")
+        if "dm_pad_edit_begin" not in text:
+            if text.count(EDIT_API_ANCHOR) != 1:
+                raise RuntimeError(f"pad layout API moved in {inc}: cannot place the editor entry points")
+            text = text.replace(EDIT_API_ANCHOR, EDIT_API_ANCHOR + EDIT_API_ADDITION, 1)
+            done.append("DmGamepad_legacy.inc")
+        if "dm_pad_custom_reset" not in text:
+            # The menu API: the group-toggle state above the class, the two visibility hooks in
+            # applyLayout, the diamond swap in facePos, the applyLayout declaration for the C
+            # callers, then the fourteen functions the menu calls.
+            for anchor, addition, what in (
+                (MENU_HELPERS_ANCHOR, MENU_HELPERS_ADDITION, "the menu group toggles"),
+                (LAYOUT_HOOK_ANCHOR, LAYOUT_HOOK_ADDITION, "the applyLayout visibility hooks"),
+                (FACE_SWAP_ANCHOR, FACE_SWAP_ADDITION, "the facePos swap-face hook"),
+                (INTERFACE_DECL_ANCHOR, INTERFACE_DECL_ADDITION, "the applyLayout declaration"),
+                (EDIT_API_ANCHOR + EDIT_API_ADDITION, EDIT_API_ANCHOR + EDIT_API_ADDITION + MENU_API_ADDITION, "the menu pad API"),
+            ):
+                if text.count(anchor) != 1:
+                    raise RuntimeError(f"{what} cannot be placed in {inc}: the anchor moved")
+                text = text.replace(anchor, addition, 1)
+            if not done:
+                done.append("DmGamepad_legacy.inc")
+        inc.write_text(text, encoding="utf-8")
+    header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
+    if header.is_file():
+        text = header.read_text(encoding="utf-8")
+        if "dm_pad_edit_begin" not in text:
+            if text.count(BRIDGE_ANCHOR) != 1:
+                raise RuntimeError(f"bridging header anchor moved in {header}")
+            header.write_text(text.replace(BRIDGE_ANCHOR, BRIDGE_ADDITION), encoding="utf-8")
+            done.append("DmIOS-Bridging-Header.h")
+    return done
+
+
+def graft_editor_row(engine_dir: Path) -> bool:
+    """Add our "Edit Touch Layout" row to the pin's own GameMenu.swift. True when it is there."""
+    menu = engine_dir / COMPAT_SOURCES / "GameMenu.swift"
+    if not menu.is_file():
+        return False
+    text = menu.read_text(encoding="utf-8")
+    if "Edit Touch Layout" in text:
+        return True
+    if text.count(GRAFT_ROW_ANCHOR) != 1:
+        return False
+    menu.write_text(text.replace(GRAFT_ROW_ANCHOR, GRAFT_ROW_ANCHOR + GRAFT_ROW_ADDITION), encoding="utf-8")
+    return True
+
+
 
 # Kept for callers that imported the old single-variant names.
 REQUIRED_MARKERS = NX2APPLE_MARKERS
@@ -111,6 +330,11 @@ LEGACY_INC_STEP = Step(
     {f"{COMPAT_SOURCES}/DmGamepad_legacy.inc": "DmPadEditorRuntime.inc"},
     requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
 )
+PIN_LEGACY_INC_STEP = Step(
+    COMPAT_PIN_LEGACY_INC,
+    {f"{COMPAT_SOURCES}/DmGamepad_legacy.inc": "DmPadEditorRuntime.inc"},
+    requires=(f"{COMPAT_SOURCES}/DmGamepad_legacy.inc",),
+)
 
 # The in-game menu's C side, applied after the editor: GameMenu.swift's callers (the pad's layout, the live
 # settings, Quit) and the bridging header that lets Swift see them.
@@ -134,6 +358,10 @@ VARIANTS: dict[str, tuple[Step, ...]] = {
     "compat-modern": (SHARED_STEP, MODERN_STEP),
     "compat-classic": (SHARED_STEP, CLASSIC_STEP, CLASSIC_MENU_STEP),
     "compat-legacy-inc": (SHARED_STEP, LEGACY_INC_STEP),
+    # The engine pin from 4bb2f47f on: one tree that ships upstream's own in-game menu and both pad
+    # hosts (DmGamepad.m for Metal 4, DmGamepad_legacy.inc for Metal 3). Our editor lands on the legacy
+    # host and its row is grafted into upstream's menu, which is kept as it is.
+    "compat-pin": (SHARED_STEP, PIN_LEGACY_INC_STEP),
 }
 
 
@@ -182,6 +410,10 @@ def detect_variant(engine_dir: Path) -> str:
     text = gamepad.read_text(encoding="utf-8", errors="replace")
     modern_renderer_switch = "DM_NVN_MODERN_RENDERER" in text
     if (src / "DmGamepad_legacy.inc").is_file() and modern_renderer_switch:
+        # The pin's own classic export ships its in-game menu (GameMenu.swift + DmGameMenu.h) and the
+        # dm_pad_custom_* API. There our editor must graft into that menu, not replace it.
+        if (src / "GameMenu.swift").is_file() and "dm_pad_custom_offered" in (src / "DmGameMenu.h").read_text(encoding="utf-8", errors="replace"):
+            return "compat-pin"
         return "compat"          # one tree, both hosts: Metal 4 in DmGamepad.m, Metal 3 in the .inc
     if modern_renderer_switch:
         return "compat-modern"
@@ -257,13 +489,24 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
     before = {rel: brace_delta(engine_dir / rel) for rel in step.markers if (engine_dir / rel).is_file()}
 
     check = _run(["git", "apply", "--check", str(step.patch)], engine_dir)
+    if check_only:
+        # A plain `git apply --check` is the exact test. It used to be skipped for a tree that is a
+        # git checkout, because `--3way` can still resolve a drifted patch there, but that made
+        # `--check` answer "passed" for a patch that does not apply at all -- which is exactly the
+        # state NX2Apple's editor was in after upstream replaced dm_pad_layout_*. So: exact check
+        # first, and a `--3way` check only as the fallback a real apply would use.
+        if check.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--check).")
+            return False
+        three = _run(["git", "apply", "--3way", "--check", str(step.patch)], engine_dir) if _in_git_work_tree(engine_dir) else check
+        if three.returncode == 0:
+            print(f"  {step.patch.name}: check passed (--3way).")
+            return False
+        detail = (three.stderr or three.stdout or check.stderr or check.stdout).strip()
+        raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
     if check.returncode != 0 and not _in_git_work_tree(engine_dir):
         detail = (check.stderr or check.stdout).strip()
         raise RuntimeError(f"{step.patch.name} did not apply cleanly to {engine_dir}:\n{detail}")
-    if check_only:
-        if check.returncode == 0 or _in_git_work_tree(engine_dir):
-            print(f"  {step.patch.name}: check passed (--check).")
-            return False
     _apply_exact_or_three_way(engine_dir, step.patch)
 
     for rel, marker in step.markers.items():
@@ -274,6 +517,132 @@ def apply_step(engine_dir: Path, step: Step, check_only: bool = False) -> bool:
         verify_brace_delta(target, before.get(rel, 0))
     print(f"  {step.patch.name}: applied.")
     return True
+
+
+def graft_settings_sheet(engine_dir: Path) -> list[str]:
+    """The pad's one button and its one panel (variant compat-pin).
+
+    The layout pill at the top centre is the pad's only button: a tap opens DmPadSettings.h's sheet --
+    the 2D / 3D / Tap choice, the pad's size and opacity, and Edit Touch Layout together -- and a long
+    press still opens the editor directly. The panel's whole files arrive as copies (they have no patch
+    anchors to match), and three wiring points are anchored insertions into DmGamepad_legacy.inc.
+    Returns the names of whatever this pass changed (empty on the idempotent second pass).
+    """
+    sources = engine_dir / COMPAT_SOURCES
+    changed: list[str] = []
+    for name in ("DmPadEnvPref.h", "DmPadSettings.h"):   # the sheet needs the env.txt reader beside it
+        src = COMPAT_PATCH_DIR / name
+        dst = sources / name
+        if src.is_file() and (not dst.is_file() or dst.read_text(encoding="utf-8", errors="replace") != src.read_text(encoding="utf-8")):
+            dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            changed.append(name)
+    inc = sources / "DmGamepad_legacy.inc"
+    text = inc.read_text(encoding="utf-8", errors="replace")
+
+    def splice(anchor: str, addition: str, tag: str) -> None:
+        nonlocal text
+        if addition.strip() in text:
+            return   # already grafted
+        if text.count(anchor) != 1:
+            raise RuntimeError(
+                f"Could not graft {tag} into {inc.name}: anchor {anchor!r} is missing or ambiguous."
+            )
+        text = text.replace(anchor, anchor + addition, 1)
+        changed.append(tag)
+
+    splice(
+        '#include "DmPadEditor.h"',
+        '\n#include "DmPadEnvPref.h"\n#include "DmPadSettings.h"',
+        "the panel's includes",
+    )
+    splice(
+        "    BOOL _padSwapLong;",
+        "\n    DmPadSettingsSheet *_padSettings;   // the one panel behind the pad's one button",
+        "the panel's ivar",
+    )
+    splice(
+        "// ---- Touch ----",
+        """// ---- The pad's one button and its one panel (DmPadSettings.h) ----
+// A tap on the layout pill at the top centre opens this sheet: the 2D / 3D / Tap choice, the pad's
+// size and opacity, and Edit Touch Layout in one place, so no second button and no separate settings
+// screen are needed. A long press on the same pill still opens the editor directly.
+- (void)padEditOpenSettings {
+    if (_tap || _padOff || _padEditing) return;
+    [self reset];   // no key stays held behind the panel
+    UIViewController *host = self.window.rootViewController;
+    if (!host || host.presentedViewController) return;
+    int layout = pad_force_full() ? 1 : _tap ? 2 : _full ? 1 : 0;
+    DmPadEditState *st = [self padEditState];
+    DmPadSettingsSheet *sheet = [[DmPadSettingsSheet alloc] initWithLayout:layout tapAvailable:(dm_opmode() == 0)
+                                                                   opacity:st.opacity scale:st.scale
+                                                                opacityMin:DM_PAD_OPACITY_MIN
+                                                                  scaleMin:DM_PAD_SCALE_MIN scaleMax:DM_PAD_SCALE_MAX];
+    __weak DmGamepad *weak = self;
+    sheet.onLayout = ^(int l) {
+        DmGamepad *s = weak; if (s) [s setPadLayout:l];   // applied at once and saved for the next start
+    };
+    sheet.onEditLayout = ^ {
+        DmGamepad *s = weak; if (!s) return;
+        [s padEditCloseSettings];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            DmGamepad *t = weak; if (t && !t->_padEditing) [t padEditBeginUI];
+        });
+    };
+    sheet.onOpacity = ^(CGFloat v) {
+        DmGamepad *s = weak; if (!s) return;
+        DmPadEditState *state = [s padEditState];
+        state.opacity = fmax(DM_PAD_OPACITY_MIN, fmin(1, v));
+        [state save];
+        [s padEditApplyOpacity];
+    };
+    sheet.onScale = ^(CGFloat v) {   // the whole pad, exactly as the editor card's "All Size" slider
+        DmGamepad *s = weak; if (!s) return;
+        DmPadEditState *state = [s padEditState];
+        state.scale = fmax(DM_PAD_SCALE_MIN, fmin(DM_PAD_SCALE_MAX, v));
+        [state save];
+        [s padEditGeometryChanged];
+    };
+    sheet.onClose = ^{
+        DmGamepad *s = weak; if (s) [s padEditCloseSettings];
+    };
+    _padSettings = sheet;
+    [host presentViewController:sheet animated:YES completion:nil];
+    LOG("front end: in-game settings opened");
+}
+- (void)padEditCloseSettings {
+    DmPadSettingsSheet *sheet = _padSettings;
+    _padSettings = nil;
+    [sheet dismissViewControllerAnimated:YES completion:nil];
+}
+
+// ---- Touch ----""",
+        "the panel's open/close",
+    )
+    inc.write_text(text, encoding="utf-8")
+    return changed
+
+
+def _apply_pin_grafts(engine_dir: Path) -> None:
+    """Put the editor's row into the pin's own menu and export its entry points (variant compat-pin)."""
+    if not graft_editor_row(engine_dir):
+        raise RuntimeError(
+            "Could not graft the 'Edit Touch Layout' row into the pin's GameMenu.swift: "
+            "the controls anchor moved. Update GRAFT_ROW_ANCHOR in tools/apply_touch_editor.py."
+        )
+    bridged = bridge_editor_api(engine_dir)
+    panel = graft_settings_sheet(engine_dir)
+    # An empty list on a second pass means they are already there, which is the idempotent case.
+    inc = engine_dir / COMPAT_SOURCES / "DmGamepad_legacy.inc"
+    header = engine_dir / COMPAT_SOURCES / "DmIOS-Bridging-Header.h"
+    for path in (inc, header):
+        if path.is_file() and "dm_pad_edit_begin" not in path.read_text(encoding="utf-8", errors="replace"):
+            raise RuntimeError(f"Could not export the editor entry points into {path.name}.")
+    sheet_src = engine_dir / COMPAT_SOURCES / "DmPadSettings.h"
+    if not sheet_src.is_file() or "DmPadSettingsSheet" not in sheet_src.read_text(encoding="utf-8", errors="replace"):
+        raise RuntimeError("Could not place DmPadSettings.h (the pad's one panel) into dm/ios/Sources.")
+    where = ", ".join(bridged) if bridged else "already exported"
+    panel_where = ", ".join(panel) if panel else "already grafted"
+    print(f"  grafted the 'Edit Touch Layout' row into GameMenu.swift; entry points: {where}; pad panel: {panel_where}.")
 
 
 def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bool = False, variant: str = "auto") -> None:
@@ -297,6 +666,8 @@ def apply_patch(engine_dir: Path, patch_path: Path | None = None, check_only: bo
     elif variant in VARIANTS:
         for step in VARIANTS[variant]:
             apply_step(engine_dir, step, check_only=check_only)
+        if variant == "compat-pin" and not check_only:
+            _apply_pin_grafts(engine_dir)
     else:
         raise RuntimeError(f"Unknown variant {variant!r}; expected 'auto', 'nx2apple' or one of {sorted(VARIANTS)}")
 

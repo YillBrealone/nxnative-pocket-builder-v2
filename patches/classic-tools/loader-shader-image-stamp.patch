@@ -1,0 +1,76 @@
+diff --git a/dm/gfx/nvn/legacy/nvn_shader_image.h b/dm/gfx/nvn/legacy/nvn_shader_image.h
+index 942a5bf5e..5dbaf65c6 100644
+--- a/dm/gfx/nvn/legacy/nvn_shader_image.h
++++ b/dm/gfx/nvn/legacy/nvn_shader_image.h
+@@ -21,19 +21,26 @@ static const img_ent *nvn_shader_find(const romfs_img *image, const char *name)
+ }
+ 
+ static BOOL nvn_shader_image_open(NSString *folder, NSData *stamp) {
+-    if (!stamp.length || stamp.length > 4096) return NO;
++    if (stamp.length > 4096) return NO;
+     NSString *path = [folder stringByAppendingString:@".img"];
+     romfs_img *image = romfs_image_open(path.fileSystemRepresentation);
+     if (!image) return NO;
+     const img_ent *entry = image->e[0].b == image->n - 1 && !image->damaged ?
+         nvn_shader_find(image, "inputs.tsv") : NULL;
+-    unsigned char copy[4096] = {0};
+-    if (!entry || !entry->type || entry->b != stamp.length ||
+-        !romfs_image_read(image->fd, copy, stamp.length, (off_t)entry->a) ||
+-        memcmp(copy, stamp.bytes, stamp.length)) {
+-        romfs_image_close(image);
+-        return NO;
++    if (!entry || !entry->type) { romfs_image_close(image); return NO; }
++    if (stamp.length) {   // a stamp beside the image (a library folder): the image must match it
++        unsigned char copy[4096] = {0};
++        if (entry->b != stamp.length ||
++            !romfs_image_read(image->fd, copy, stamp.length, (off_t)entry->a) ||
++            memcmp(copy, stamp.bytes, stamp.length)) {
++            romfs_image_close(image);
++            return NO;
++        }
+     }
++    // No stamp beside the image: an IPA packs a finished library as its one file b-<chain>.img
++    // (pack_ipa.py), whose inputs.tsv lives inside it; the folder beside it exists only when the
++    // library ships as its separate files (DM_SHADER_FILES=1). The image's own inputs.tsv stands
++    // as its stamp, or every shader load fails and the game draws nothing.
+     // The profile is fixed for this host. Archive updates publish a new inode for its next launch.
+     nvn_shader_image = image;
+     return YES;
+diff --git a/dm/gfx/nvn/nvn_shader_image.h b/dm/gfx/nvn/nvn_shader_image.h
+index a419afb13..07e7816b7 100644
+--- a/dm/gfx/nvn/nvn_shader_image.h
++++ b/dm/gfx/nvn/nvn_shader_image.h
+@@ -21,19 +21,26 @@ static const img_ent *nvn_shader_find(const romfs_img *image, const char *name)
+ }
+ 
+ static BOOL nvn_shader_image_open(NSString *folder, NSData *stamp) {
+-    if (!stamp.length || stamp.length > 4096) return NO;
++    if (stamp.length > 4096) return NO;
+     NSString *path = [folder stringByAppendingString:@".img"];
+     romfs_img *image = romfs_image_open(path.fileSystemRepresentation);
+     if (!image) return NO;
+     const img_ent *entry = image->e[0].b == image->n - 1 && !image->damaged ?
+         nvn_shader_find(image, "inputs.tsv") : NULL;
+-    unsigned char copy[4096] = {0};
+-    if (!entry || !entry->type || entry->b != stamp.length ||
+-        !romfs_image_read(image->fd, copy, stamp.length, (off_t)entry->a) ||
+-        memcmp(copy, stamp.bytes, stamp.length)) {
+-        romfs_image_close(image);
+-        return NO;
++    if (!entry || !entry->type) { romfs_image_close(image); return NO; }
++    if (stamp.length) {   // a stamp beside the image (a library folder): the image must match it
++        unsigned char copy[4096] = {0};
++        if (entry->b != stamp.length ||
++            !romfs_image_read(image->fd, copy, stamp.length, (off_t)entry->a) ||
++            memcmp(copy, stamp.bytes, stamp.length)) {
++            romfs_image_close(image);
++            return NO;
++        }
+     }
++    // No stamp beside the image: an IPA packs a finished library as its one file b-<chain>.img
++    // (pack_ipa.py), whose inputs.tsv lives inside it; the folder beside it exists only when the
++    // library ships as its separate files (DM_SHADER_FILES=1). The image's own inputs.tsv stands
++    // as its stamp, or every shader load fails and the game draws nothing.
+     // The profile is fixed for this host. Archive updates publish a new inode for its next launch.
+     nvn_shader_image = image;
+     return YES;

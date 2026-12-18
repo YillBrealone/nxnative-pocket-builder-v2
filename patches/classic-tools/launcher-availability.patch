@@ -1,0 +1,129 @@
+--- a/dm/ios/Sources/Launcher.swift
++++ b/dm/ios/Sources/Launcher.swift
+@@ -174,8 +174,8 @@ private struct LauncherView: View {
+             LanPlay.follow(m)
+             if let v = m.values["DM_ROTATION"] { dm_rotation_set(v) }
+         }
+-        .onChange(of: m.values["DM_NETWORK"] ?? "") { _, _ in LanPlay.follow(m) }
+-        .onChange(of: m.values["DM_ROTATION"]) { _, v in if let v { dm_rotation_set(v) } }
++        .launcherOnChange(m.values["DM_NETWORK"] ?? "") { _ in LanPlay.follow(m) }
++        .launcherOnChange(m.values["DM_ROTATION"]) { v in if let v { dm_rotation_set(v) } }
+     }
+ 
+     private func refreshCloudSaves() {
+@@ -244,7 +244,7 @@ private struct LauncherView: View {
+             }
+             .padding(.horizontal, 16).padding(.vertical, 16)
+         }
+-        .scrollBounceBehavior(.basedOnSize)
++        .launcherScrollBounce()
+     }
+ 
+     private var advancedPage: some View {
+@@ -263,7 +263,7 @@ private struct LauncherView: View {
+             ScrollView {
+                 AdvancedSettingsContent(m: m)
+             }
+-            .scrollBounceBehavior(.basedOnSize)
++            .launcherScrollBounce()
+         }
+     }
+ 
+@@ -370,4 +370,13 @@ private extension View {
+         if #available(iOS 17.0, *) { self.contentMargins(.horizontal, 12, for: .scrollContent) }
+         else { self }
+     }
++    @ViewBuilder func launcherScrollBounce() -> some View {
++        if #available(iOS 16.4, *) { self.scrollBounceBehavior(.basedOnSize) }
++        else { self }
++    }
++    // The two-closure onChange is iOS 17's; the one-closure form below means the same on change
++    @ViewBuilder func launcherOnChange<T: Equatable>(_ value: T, _ action: @escaping (T) -> Void) -> some View {
++        if #available(iOS 17.0, *) { self.onChange(of: value) { _, new in action(new) } }
++        else { self.onChange(of: value) { new in action(new) } }
++    }
+ }
+--- a/dm/ios/Sources/LauncherRow.swift
++++ b/dm/ios/Sources/LauncherRow.swift
+@@ -80,11 +80,16 @@ struct Box<Rows: View>: View {
+ 
+     var body: some View {
+         VStack(spacing: 0) {
+-            Group(subviews: rows) { subviews in
+-                ForEach(Array(subviews.enumerated()), id: \.element.id) { i, row in
+-                    if i > 0 { Divider().padding(.horizontal, 10) }
+-                    row.padding(.horizontal, inset ? 10 : 0).padding(.vertical, inset ? 8 : 0).frame(minHeight: inset ? 40 : 0)
++            if #available(iOS 18.0, *) {
++                Group(subviews: rows) { subviews in
++                    ForEach(Array(subviews.enumerated()), id: \.element.id) { i, row in
++                        if i > 0 { Divider().padding(.horizontal, 10) }
++                        row.padding(.horizontal, inset ? 10 : 0).padding(.vertical, inset ? 8 : 0).frame(minHeight: inset ? 40 : 0)
++                    }
+                 }
++            } else {
++                // No subview introspection below iOS 18: the rows share the box without hairlines
++                rows.padding(.horizontal, inset ? 10 : 0).padding(.vertical, inset ? 8 : 0)
+             }
+         }
+         .background(Surface.box, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+@@ -383,10 +388,10 @@ struct InfoButton: View {
+                 FittedWidth(cap: 260) { Text(text).font(.footnote) }
+                     .padding(14)
+             }
+-            .scrollBounceBehavior(.basedOnSize)
++            .rowScrollBounce()
+             // The popover has a minimum height; a one-line note is centred in it rather than pinned to the top.
+-            .defaultScrollAnchor(.center, for: .alignment)
+-            .presentationCompactAdaptation(.popover)
++            .rowDefaultScrollAnchor()
++            .rowPopoverAdaptation()
+         }
+         #endif
+         .accessibilityLabel("About \(title)")
+@@ -695,7 +700,7 @@ struct AdvancedNavRow: View {
+                 if changed > 0 {
+                     Text(changed == 1 ? "1 changed" : "\(changed) changed")
+                         .foregroundStyle(.secondary)
+-                        .contentTransition(.numericText(value: Double(changed)))
++                        .rowNumericText(Double(changed))
+                 }
+                 Image(systemName: "chevron.right")
+                     .font(.system(size: 11, weight: .semibold))
+@@ -783,7 +788,7 @@ struct LanPeersRow: View {
+                 .textFieldStyle(.roundedBorder)
+                 .disabled(locked)
+                 .padding(.leading, 30)
+-                .onChange(of: text) { _, new in
++                .rowOnChange(of: text) { new in
+                     guard !locked else { return }
+                     if !m.ignoreSaved { saved = new }
+                     if new.isEmpty { unsetenv("DM_LAN_PEERS") } else { setenv("DM_LAN_PEERS", new, 1) }
+@@ -968,3 +973,28 @@ struct AdvancedSettingsContent: View {
+         .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 20)
+     }
+ }
++
++private extension View {
++    @ViewBuilder func rowScrollBounce() -> some View {
++        if #available(iOS 16.4, *) { self.scrollBounceBehavior(.basedOnSize) }
++        else { self }
++    }
++    @ViewBuilder func rowDefaultScrollAnchor() -> some View {
++        if #available(iOS 18.0, *) { self.defaultScrollAnchor(.center, for: .alignment) }
++        else { self }
++    }
++    // The two-closure onChange is iOS 17's; the one-closure form below means the same on change
++    @ViewBuilder func rowOnChange<T: Equatable>(of value: T, _ action: @escaping (T) -> Void) -> some View {
++        if #available(iOS 17.0, *) { self.onChange(of: value) { _, new in action(new) } }
++        else { self.onChange(of: value) { new in action(new) } }
++    }
++    @ViewBuilder func rowPopoverAdaptation() -> some View {
++        if #available(iOS 16.4, *) { self.presentationCompactAdaptation(.popover) }
++        else { self }
++    }
++    // The counting numericText(value:) is iOS 17's; numericText(countsDown:) is the 16.0 form
++    @ViewBuilder func rowNumericText(_ value: Double) -> some View {
++        if #available(iOS 17.0, *) { self.contentTransition(.numericText(value: value)) }
++        else { self.contentTransition(.numericText(countsDown: false)) }
++    }
++}

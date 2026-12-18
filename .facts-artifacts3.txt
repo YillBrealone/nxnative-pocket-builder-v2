@@ -1,0 +1,7 @@
+  +054 14342e83 b #0xd0ba60                              -
++4 0ames MOD0 at 0x14342df7 (OUT OF RANGE)
+  +044 910003fd mov x29, sp                              -
+  dy0[18] @0xb68468 tag 0x19 val 0xb2f000
+== staged rewriter output ==
+no ExeFS with subsdk0 found under GameFiles
+no ExeFS with sdk found under GameFiles

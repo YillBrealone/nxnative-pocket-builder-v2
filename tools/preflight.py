@@ -218,9 +218,20 @@ def check_classic_engine_pin(manifest: dict, errors: list[str]) -> None:
             f"manifests/engines.json: track 'compat' classic_engine_pin was read at {recorded[:12]}, "
             f"but the workflow now checks out {branch_pin[:12]}; re-read CLASSIC and update the manifest"
         )
-    # Read CLASSIC from the pinned branch itself. In CI (PREFLIGHT_REQUIRE_NETWORK=1) a failure to reach
-    # GitHub is an error, so a broken guard cannot pass silently; locally it is skipped, because preflight
-    # must still run in a bare sandbox and developers are not always online.
+    # Pocket Builder now chooses the classic revision: the workflow passes --classic-pin, and
+    # export-classic-compat builds that instead of whatever CLASSIC the branch happens to carry. When the
+    # workflow names a pin, that is the authority and there is nothing to look up.
+    cli = re.search(r"--classic-pin\s+([0-9a-fA-F]{40})", text)
+    if cli:
+        if cli.group(1).lower() != compiled:
+            errors.append(
+                f"{workflow.name}: --classic-pin {cli.group(1)[:12]} but the manifest pins "
+                f"classic_engine_pin={compiled[:12]}; the editor patches build the classic revision"
+            )
+        return
+    # No override: the branch's own CLASSIC decides. In CI (PREFLIGHT_REQUIRE_NETWORK=1) a failure to
+    # reach GitHub is an error, so a broken guard cannot pass silently; locally it is skipped, because
+    # preflight must still run in a bare sandbox and developers are not always online.
     if os.environ.get("PREFLIGHT_OFFLINE") == "1":
         return
     strict = os.environ.get("PREFLIGHT_REQUIRE_NETWORK") == "1"

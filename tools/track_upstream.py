@@ -61,8 +61,20 @@ def github_get_raw_file(repo: str, ref: str, path: str) -> str | None:
         raise
 
 
-def resolve_branch_head(repo: str, branch: str) -> tuple[str, str]:
-    data = github_get_json(f"https://api.github.com/repos/{repo}/commits/{branch}")
+def resolve_branch_head(repo: str, branch: str) -> tuple[str, str] | None:
+    """Return (sha, first line) for the branch head, or None when upstream no longer has it.
+
+    Upstream repos delete and rename branches (widmonstertony/nxnative's ios16-ios17-compat
+    was merged into main and removed on 2026-12-16); the commits endpoint answers 422 and the
+    branches endpoint 404 for a name that matches no ref. A gone branch is information, not a
+    crash: the caller keeps the existing pin and says so.
+    """
+    try:
+        data = github_get_json(f"https://api.github.com/repos/{repo}/commits/{branch}")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 422):
+            return None
+        raise
     sha = data["sha"].lower()
     first_line = (data.get("commit", {}).get("message", "") or "").splitlines()[0] if data.get("commit") else ""
     return sha, first_line
@@ -97,8 +109,14 @@ def run_dry_check(manifest: dict) -> int:
     for track_id, tdata in tracks.items():
         repo = tdata["repository"]
         branch = tdata["branch"]
-        head_sha, msg = resolve_branch_head(repo, branch)
+        resolved = resolve_branch_head(repo, branch)
         print(f"\n[{track_id}] {repo}@{branch}")
+        if resolved is None:
+            print("  Upstream HEAD : (gone - this branch no longer exists upstream)")
+            for slot, cur_sha in tdata["workflow_pins"].items():
+                print(f"  Slot {slot:<8} : {cur_sha} -> PIN KEPT (no upstream branch to track)")
+            continue
+        head_sha, msg = resolved
         print(f"  Upstream HEAD : {head_sha} ({msg[:72]})")
         for slot, cur_sha in tdata["workflow_pins"].items():
             state = "UP-TO-DATE" if cur_sha == head_sha else "UPDATE AVAILABLE"
@@ -141,7 +159,18 @@ def main() -> int:
         commit_data = github_get_json(f"https://api.github.com/repos/{repo}/commits/{new_sha}")
         commit_subject = (commit_data.get("commit", {}).get("message", "") or "").splitlines()[0]
     else:
-        new_sha, commit_subject = resolve_branch_head(repo, branch)
+        resolved = resolve_branch_head(repo, branch)
+        if resolved is None:
+            print(
+                f"::warning title=Upstream branch gone::{args.track}/{args.slot}: {repo}@{branch} no longer exists "
+                f"upstream (it may have been merged or renamed). Keeping pin {old_sha[:12]}. Update the track's "
+                f"'branch' in manifests/engines.json if it moved, or pass --target-sha to pin deliberately."
+            )
+            write_github_outputs(
+                {"changed": "false", "old_sha": old_sha, "new_sha": old_sha, "repo": repo, "commit_subject": ""}
+            )
+            return 0
+        new_sha, commit_subject = resolved
 
     if new_sha == old_sha:
         print(f"{args.track}/{args.slot} ({repo}) is already at {new_sha}; nothing to update.")

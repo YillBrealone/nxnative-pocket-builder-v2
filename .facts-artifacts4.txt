@@ -1,0 +1,129 @@
+  +054 14342e83 b #0xd0ba60                              -
+  +058 14342e8a b #0xd0ba80                              -
+  +05c 14342e91 b #0xd0baa0                              -
+  +060 14342e98 b #0xd0bac0                              -
+  +064 14342e9f b #0xd0bae0                              -
+  +068 14342ea6 b #0xd0bb00                              -
+  +06c 14342ead b #0xd0bb20                              -
+  +070 14342eb4 b #0xd0bb40                              -
+  +074 14342ebb b #0xd0bb60                              -
+  +078 14342ec2 b #0xd0bb80                              -
+  +07c 14342ec9 b #0xd0bba0                              -
+-- sdk raw: stride-7 B runs at: 0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c
+   window at 0x0: 14342df0 14342df7 14342dfe 14342e05 14342e0c 14342e13 14342e1a 14342e21
+   window at 0x4: 14342df7 14342dfe 14342e05 14342e0c 14342e13 14342e1a 14342e21 14342e28
+   window at 0x8: 14342dfe 14342e05 14342e0c 14342e13 14342e1a 14342e21 14342e28 14342e2f
+   window at 0xc: 14342e05 14342e0c 14342e13 14342e1a 14342e21 14342e28 14342e2f 14342e36
+== first 64 bytes: staged bin vs section ==
+00000000: 0100 0000 1c30 6600 5030 6600 0000 0000  .....0f.P0f.....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000030: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+00000000: f02d 3414 f72d 3414 fe2d 3414 052e 3414  .-4..-4..-4...4.
+00000010: 0c2e 3414 132e 3414 1a2e 3414 212e 3414  ..4...4...4.!.4.
+00000020: 282e 3414 2f2e 3414 362e 3414 3d2e 3414  (.4./.4.6.4.=.4.
+00000030: 442e 3414 4b2e 3414 522e 3414 592e 3414  D.4.K.4.R.4.Y.4.
+
++4 names MOD0 at 0x14342df7 (OUT OF RANGE)
+MOD0 magic at that offset: NOT MOD0
+"MOD0" byte occurrences in image: 1
+head words (offset hex value disasm flags):
+  +000 14342df0 b #0xd0b7c0                              -
+  +004 14342df7 b #0xd0b7e0                              -
+  +008 14342dfe b #0xd0b800                              -
+  +00c 14342e05 b #0xd0b820                              -
+  +010 14342e0c b #0xd0b840                              -
+  +014 14342e13 b #0xd0b860                              -
+  +018 14342e1a b #0xd0b880                              -
+  +01c 14342e21 b #0xd0b8a0                              -
+  +020 14342e28 b #0xd0b8c0                              -
+  +024 14342e2f b #0xd0b8e0                              -
+  +028 14342e36 b #0xd0b900                              -
+  +02c 14342e3d b #0xd0b920                              -
+  +030 14342e44 b #0xd0b940                              -
+  +034 14342e4b b #0xd0b960                              -
+  +038 14342e52 b #0xd0b980                              -
+  +03c 14342e59 b #0xd0b9a0                              -
+  +040 14342e60 b #0xd0b9c0                              -
+  +044 14342e67 b #0xd0b9e0                              -
+  +048 14342e6e b #0xd0ba00                              -
+  +04c 14342e75 b #0xd0ba20                              -
+  +050 14342e7c b #0xd0ba40                              -
+
+  +044 910003fd mov x29, sp                              -
+  +048 941911da bl #0x6447b0                             -
+  +04c 941911dd bl #0x6447c0                             -
+  +050 a9be7bfd stp x29, x30, [sp, #-0x20]!              -
+  +054 f9000bf3 str x19, [sp, #0x10]                     -
+  +058 910003fd mov x29, sp                              -
+  +05c 52800100 mov w0, #8                               -
+  +060 941911dc bl #0x6447d0                             -
+  +064 aa0003f3 mov x19, x0                              -
+  +068 941911e6 bl #0x644800                             -
+  +06c 90005b41 adrp x1, #0xb68000                       -
+  +070 90005b42 adrp x2, #0xb68000                       -
+  +074 f9426c21 ldr x1, [x1, #0x4d8]                     -
+  +078 f9427042 ldr x2, [x2, #0x4e0]                     -
+  +07c aa1303e0 mov x0, x19                              -
+-- sdk raw: stride-7 B runs at: none
+== main output run search ==
+-- main raw: stride-7 B runs at: none
+== generated embed assembly ==
+assembly file: none
+== app binary: __dmsdkimg section ==
+section offset 122830848 size 0x0000000000d08000
+-- engine nso_code.py has header guard: True
+## module sdk (/tmp/sdk_sect.bin, 13664256 bytes)
+== sdk raw bytes: image 0xd08000 bytes
+
+  dyn[18] @0xb68468 tag 0x19 val 0xb2f000
+  dyn[19] @0xb68478 tag 0x1b val 0x298
+  dyn[20] @0xb68488 tag 0x1a val 0xb2f298
+  dyn[21] @0xb68498 tag 0x1c val 0x0
+  dyn[22] @0xb684a8 tag 0xc val 0x400
+  dyn[23] @0xb684b8 tag 0xd val 0x560
+"MOD0" byte occurrences in image: 1
+head words (offset hex value disasm flags):
+  +000 00000001 udf #1                                   -
+  +004 0066301c (undecodable)                            -
+  +008 00663050 (undecodable)                            -
+  +00c 00000000 udf #0                                   -
+  +010 00000000 udf #0                                   -
+  +014 00000000 udf #0                                   -
+  +018 00000000 udf #0                                   -
+  +01c 00000000 udf #0                                   -
+  +020 00000000 udf #0                                   -
+  +024 00000000 udf #0                                   -
+  +028 00000000 udf #0                                   -
+  +02c 00000000 udf #0                                   -
+  +030 00000000 udf #0                                   -
+  +034 00000000 udf #0                                   -
+  +038 00000000 udf #0                                   -
+  +03c 00000000 udf #0                                   -
+  +040 a9bf7bfd stp x29, x30, [sp, #-0x10]!              -
+
+== staged rewriter output ==
+-- engine nso_code.py has header guard: True
+## module sdk (/Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin, 13645444 bytes)
+== sdk raw bytes: image 0xd03684 bytes
++4 names MOD0 at 0x66301c
+MOD0 magic at that offset: ok
+MOD0 fields: dyn 0x50532c bss 0x521fe4..0x5f050c eh 0x3ad6b8 hdr 0x3ed304..0x521fec
+  dyn[0] @0xb68348 tag 0xe val 0x170839
+  dyn[1] @0xb68358 tag 0x1e val 0x8
+  dyn[2] @0xb68368 tag 0x6ffffffb val 0x1
+  dyn[3] @0xb68378 tag 0x7 val 0x663060
+  dyn[4] @0xb68388 tag 0x8 val 0x41b50
+  dyn[5] @0xb68398 tag 0x9 val 0x18
+  dyn[6] @0xb683a8 tag 0x24 val 0x6d2828
+  dyn[7] @0xb683b8 tag 0x23 val 0xfa0
+  dyn[8] @0xb683c8 tag 0x25 val 0x8
+  dyn[9] @0xb683d8 tag 0x17 val 0x6a4bb0
+  dyn[10] @0xb683e8 tag 0x2 val 0x2dc78
+  dyn[11] @0xb683f8 tag 0x3 val 0xb6bfe8
+  dyn[12] @0xb68408 tag 0x14 val 0x7
+  dyn[13] @0xb68418 tag 0x6 val 0x6ff9b8
+  dyn[14] @0xb68428 tag 0xb val 0x18
+  dyn[15] @0xb68438 tag 0x5 val 0x7869e8
+  dyn[16] @0xb68448 tag 0xa val 0x170843
+  dyn[17] @0xb68458 tag 0x6ffffef5 val 0x6d37c8

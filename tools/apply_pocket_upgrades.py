@@ -311,6 +311,12 @@ MARK_TEX_ARC = "tex_fast_rid hand-off through void* (ARC)"
 LEGACY_TEX_CALL = "id<MTLTexture> texture = nil; (void)tex_fast_rid(tid, &texture);"
 LEGACY_TEX_FIX = ("void *view = NULL; (void)tex_fast_rid(tid, &view);   /* " + MARK_TEX_ARC + " */\n"
                   "    id<MTLTexture> texture = (__bridge id<MTLTexture>)view;")
+# The hand-off as the engine's own classic export (and the raw classic pin) write it: the void*
+# view and the bridge cast, on one line or two. Both must follow the renderer's pointer type.
+LEGACY_TEX_PAIR = ("void *view = NULL; (void)tex_fast_rid(tid, &view);\n"
+                   "    id<MTLTexture> texture = (__bridge id<MTLTexture>)view;")
+LEGACY_TEX_ONE_LINE = ("void *view = NULL; (void)tex_fast_rid(tid, &view); "
+                       "id<MTLTexture> texture = (__bridge id<MTLTexture>)view;")
 
 LEGACY_RENDERER = "dm/gfx/nvn/nvn_mtl_legacy.inc"
 STRONG_TEX_FAST_RID = "tex_fast_rid(int tid, id<MTLTexture> __strong *out)"
@@ -348,6 +354,10 @@ def fix_legacy_zero_image_arc(engine_dir: Path) -> str:
             return "nvn_zero_image_runtime.h: texture handed out through a strong pointer, as the renderer does"
         if LEGACY_TEX_CALL in text:
             return "nvn_zero_image_runtime.h: texture hand-out already matches the renderer's strong pointer"
+        for shape in (LEGACY_TEX_ONE_LINE, LEGACY_TEX_PAIR):
+            if shape in text:
+                path.write_text(text.replace(shape, LEGACY_TEX_CALL), encoding="utf-8")
+                return "nvn_zero_image_runtime.h: texture handed out through a strong pointer, as the renderer does"
         return "nvn_zero_image_runtime.h: texture hand-off not written the expected way, left as it is"
     if MARK_TEX_ARC in text:
         return "nvn_zero_image_runtime.h: ARC-safe texture hand-off already present"

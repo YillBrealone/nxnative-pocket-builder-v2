@@ -22,7 +22,9 @@ a tree that already carries a fix is left alone.
 
 from pathlib import Path
 
-LEGACY_RENDERER = "dm/gfx/nvn/nvn_mtl_legacy.inc"
+# dm/host/Makefile compiles dm/gfx/nvn/nvn_mtl.m, which on iOS includes the legacy/ copy;
+# the top-level copy is only used by the oot16 variant. Patch both so neither can drift.
+LEGACY_RENDERERS = ("dm/gfx/nvn/legacy/nvn_mtl_legacy.inc", "dm/gfx/nvn/nvn_mtl_legacy.inc")
 
 
 class OverlayError(RuntimeError):
@@ -359,12 +361,72 @@ BORDER_APPLY_NEW = """    int bn, bw; float k[4]; const uint8_t wrap[3] = {p.ws,
 BORDER_MARKER = "g_sampler_border_color"
 
 
+# --- swizzle enum-order fix: NVN ZERO ONE R G B A is not Metal Red Green Blue Alpha Zero One ---
+
+SWIZZLE_OLD = """    // Channel swizzle: the view's if set, otherwise the one from texture building; identity builds no view (SMBW's font cache is (1 1 1 R): without the swizzle glyphs become white blocks)
+    uint8_t sw[4] = {MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha}; int need_sw = 0;
+    if (r.has_v && r.v.set_swizzle) memcpy(sw, r.v.swz, 4);
+    else if (r.t.set_swz) for (int c = 0; c < 4; c++) sw[c] = (uint8_t)(r.t.swz >> (3 * c) & 7);
+    // Format conversion is applied before the builder/view channel selection. RGBX alpha is 1;
+    // packed RGB formats may swap red/blue even when the explicit channel selection is identity.
+    static int format_swizzle = -1;
+    if (format_swizzle < 0) { const char *e = getenv("DM_NVN_FORMAT_SWIZZLE"); format_swizzle = e ? strcmp(e, "0") != 0 : DM_GAME_PROGRAM_ID == 0x010015100B514000ull; }
+    uint8_t format_sw[4] = {NVN_SWZ_R, NVN_SWZ_G, NVN_SWZ_B, NVN_SWZ_A}; uint32_t ignored_pf;
+    if (format_swizzle && !nvn_fmt_to_mtl(r.has_v && r.v.set_format ? r.v.format : r.t.d.format, &ignored_pf, format_sw)) nvn_fmt_to_mtl(r.t.d.format, &ignored_pf, format_sw);
+    for (int c = 0; c < 4; c++) {
+        if (sw[c] > MTLTextureSwizzleAlpha) sw[c] = (uint8_t)(MTLTextureSwizzleRed + c);
+        if (sw[c] >= MTLTextureSwizzleRed) sw[c] = format_sw[sw[c] - MTLTextureSwizzleRed];
+        if (sw[c] != MTLTextureSwizzleRed + c) need_sw = 1;
+    }
+    if (format_swizzle) { static unsigned reports; int changed = 0; for (int c = 0; c < 4; c++) changed |= format_sw[c] != NVN_SWZ_R + c;
+        if (changed && reports++ < 16) MLOG("[color] \u683c\u5f0f\u901a\u9053\u4fee\u6b63 tid=%d nvn=%#x view=%#x \u6700\u7ec8=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
+"""
+
+SWIZZLE_NEW = """    // Channel swizzle: the view's if set, otherwise the one from texture building; identity builds no view (SMBW's font cache is (1 1 1 R): without the swizzle glyphs become white blocks)
+    // NVN names its swizzle sources ZERO ONE R G B A = 0..5. The engine's own
+    // dm/gfx/tex/nvn_fmt_mtl.h carries the MTLTextureSwizzle values in the same
+    // ZERO ONE R G B A order (Zero=0 One=1 Red=2..Alpha=5), so the table below is
+    // defensive translation by name; only a channel select is remapped through the
+    // format map, and Zero and One stay legal outputs.
+    static const uint8_t swz_nvn_to_mtl[6] = { MTLTextureSwizzleZero, MTLTextureSwizzleOne, MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha };
+    uint8_t sw[4] = {MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha}; int need_sw = 0;
+    if (r.has_v && r.v.set_swizzle) for (int c = 0; c < 4; c++) sw[c] = (uint8_t)(r.v.swz[c] < 6 ? swz_nvn_to_mtl[r.v.swz[c]] : MTLTextureSwizzleRed + c);
+    else if (r.t.set_swz) for (int c = 0; c < 4; c++) { unsigned raw = r.t.swz >> (3 * c) & 7; sw[c] = (uint8_t)(raw < 6 ? swz_nvn_to_mtl[raw] : MTLTextureSwizzleRed + c); }
+    // Format conversion is applied before the builder/view channel selection. RGBX alpha is 1;
+    // packed RGB formats may swap red/blue even when the explicit channel selection is identity.
+    static int format_swizzle = -1;
+    if (format_swizzle < 0) { const char *e = getenv("DM_NVN_FORMAT_SWIZZLE"); format_swizzle = e ? strcmp(e, "0") != 0 : DM_GAME_PROGRAM_ID == 0x010015100B514000ull; }
+    uint8_t format_sw[4] = {MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha}; uint32_t ignored_pf; uint8_t nvn_sw[4];
+    if (format_swizzle && nvn_fmt_to_mtl(r.has_v && r.v.set_format ? r.v.format : r.t.d.format, &ignored_pf, nvn_sw)) {
+        for (int c = 0; c < 4; c++) format_sw[c] = (uint8_t)(nvn_sw[c] < 6 ? swz_nvn_to_mtl[nvn_sw[c]] : MTLTextureSwizzleRed + c);
+    } else if (format_swizzle && nvn_fmt_to_mtl(r.t.d.format, &ignored_pf, nvn_sw)) {
+        for (int c = 0; c < 4; c++) format_sw[c] = (uint8_t)(nvn_sw[c] < 6 ? swz_nvn_to_mtl[nvn_sw[c]] : MTLTextureSwizzleRed + c);
+    }
+    for (int c = 0; c < 4; c++) {
+        if (sw[c] > MTLTextureSwizzleAlpha) sw[c] = (uint8_t)(MTLTextureSwizzleRed + c);   // raw codes 6/7 have no Metal source
+        if (sw[c] >= MTLTextureSwizzleRed) sw[c] = format_sw[sw[c] - MTLTextureSwizzleRed];   // a channel select reads where the format stores it; Zero and One pass through
+        if (sw[c] != MTLTextureSwizzleRed + c) need_sw = 1;
+    }
+    if (format_swizzle) { static unsigned reports; int changed = 0; for (int c = 0; c < 4; c++) changed |= format_sw[c] != MTLTextureSwizzleRed + c;
+        if (changed && reports++ < 16) MLOG("[color] \u683c\u5f0f\u901a\u9053\u4fee\u6b63 tid=%d nvn=%#x view=%#x \u6700\u7ec8=%u,%u,%u,%u", tid, r.t.d.format, r.has_v && r.v.set_format ? r.v.format : 0, sw[0],sw[1],sw[2],sw[3]); }
+"""
+
+SWIZZLE_MARKER = "swz_nvn_to_mtl"
+
+
 def apply_classic_renderer_fixes(engine_dir: Path) -> list[str]:
     """Port the classic renderer's texture-lifetime and sampler fixes into a pinned tree."""
-    path = engine_dir / LEGACY_RENDERER
-    if not path.is_file():
-        return [f"{LEGACY_RENDERER}: no classic renderer in this tree, nothing to port"]
+    notes: list[str] = []
+    for rel in LEGACY_RENDERERS:
+        path = engine_dir / rel
+        if not path.is_file():
+            notes.append(f"{rel}: no classic renderer in this tree, nothing to port")
+            continue
+        notes.extend(_apply_renderer_fixes(rel, path))
+    return notes
 
+
+def _apply_renderer_fixes(rel: str, path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     notes: list[str] = []
 
@@ -390,6 +452,10 @@ def apply_classic_renderer_fixes(engine_dir: Path) -> list[str]:
         text = _replace(text, GHOST_OLD, GHOST_NEW, "ghost texture table")
     notes.append("a finalized texture is kept while the replay still samples it")
 
+    if SWIZZLE_MARKER not in text:
+        text = _replace(text, SWIZZLE_OLD, SWIZZLE_NEW, "swizzle enum-order fix")
+    notes.append("swizzle source codes are translated from NVN order into Metal order before any view is made")
+
     if BORDER_MARKER not in text:
         text = _replace(text, BORDER_FLAG_OLD, BORDER_FLAG_NEW, "sampler border flag")
         text = _replace(text, BORDER_INIT_OLD, BORDER_INIT_NEW, "sampler border capability")
@@ -399,4 +465,4 @@ def apply_classic_renderer_fixes(engine_dir: Path) -> list[str]:
     notes.append("a transparent sampler border survives on an older Apple GPU")
 
     path.write_text(text, encoding="utf-8")
-    return [f"{LEGACY_RENDERER}: " + note for note in notes]
+    return [f"{rel}: " + note for note in notes]

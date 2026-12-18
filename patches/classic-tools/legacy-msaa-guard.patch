@@ -1,0 +1,86 @@
+diff --git a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
+index b5897fae4..1eccae1f0 100644
+--- a/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
++++ b/dm/gfx/nvn/legacy/nvn_mtl_legacy.inc
+@@ -1958,6 +1958,29 @@ static int is_astc4(MTLPixelFormat f) { return f == (MTLPixelFormat)DM_MTL_ASTC4
+ static int is_native_bc(MTLPixelFormat f) { return f >= (MTLPixelFormat)DM_MTL_BC1 && f <= (MTLPixelFormat)DM_MTL_BC7_SRGB; }
+ static void tex_tag_format(id<MTLTexture> mt, uint32_t nvn_fmt);
+ static void tex_format_stat(void);
++// LTU-MSAA-v1: host-only multisample guard for ONE title, in the pocket builder's
++// legacy method (its A Short Hike integration): never change guest descriptors,
++// layouts or getters. A backing whose sample count the GPU cannot create must not
++// reach newTextureWithDescriptor (it returns nil and the pass then binds a hole),
++// and a pass whose attachments disagree in sample counts cannot be represented on
++// Metal at all (one rasterSampleCount per pipeline): the pass setup below keeps the
++// largest attachment group and drops the rest, and both cases are traced.
++static unsigned ltu_msaa_backing(const tex_t *t, int packaged, unsigned requested) {
++    if (DM_GAME_PROGRAM_ID != 0x0100B5B01AC50000ull || requested <= 1) return requested;
++    int eligible = !packaged && !t->has_layout && !(t->d.flags & NVN_TEXTURE_FLAGS_IMAGE);
++    unsigned actual = requested;
++    if (eligible && ![g_dev supportsTextureSampleCount:requested]) {
++        actual = requested;
++        while (actual > 1 && ![g_dev supportsTextureSampleCount:actual]) actual >>= 1;
++    }
++    static _Atomic unsigned reports;
++    if (atomic_fetch_add_explicit(&reports, 1, memory_order_relaxed) < 24)
++        MLOG("[LTU-MSAA-v1] backing %s requested=%u actual=%u ser=%llu %ux%u fmt=%#x target=%u",
++             actual != requested ? "fallback" : "kept", requested, actual,
++             (unsigned long long)t->serial, (unsigned)t->d.width, (unsigned)t->d.height,
++             (unsigned)t->d.format, (unsigned)t->d.target);
++    return actual;
++}
+ static MTLTextureDescriptor *tex_desc(const tex_t *t, int packaged) {
+     uint32_t pf = 0; uint8_t swz[4];
+     if (!nvn_fmt_to_mtl(t->d.format, &pf, swz) || !pf) { RED_ONCE(0, "贴图格式 %#x Metal 无对应（首例）", t->d.format); return nil; }
+@@ -1975,8 +1998,8 @@ static MTLTextureDescriptor *tex_desc(const tex_t *t, int packaged) {
+         case 2: d.textureType = MTLTextureType3D; d.depth = t->d.depth; break;
+         case 3: d.textureType = MTLTextureType2DArray; d.arrayLength = t->d.height; d.height = 1; break;
+         case 4: d.textureType = MTLTextureType2DArray; d.arrayLength = t->d.depth; break;
+-        case 5: d.textureType = MTLTextureType2DMultisample; d.sampleCount = t->d.samples; d.mipmapLevelCount = 1; break;
+-        case 6: d.textureType = MTLTextureType2DMultisampleArray; d.sampleCount = t->d.samples; d.arrayLength = t->d.depth; d.mipmapLevelCount = 1; break;
++        case 5: d.textureType = MTLTextureType2DMultisample; d.sampleCount = ltu_msaa_backing(t, packaged, t->d.samples); d.mipmapLevelCount = 1; break;
++        case 6: d.textureType = MTLTextureType2DMultisampleArray; d.sampleCount = ltu_msaa_backing(t, packaged, t->d.samples); d.arrayLength = t->d.depth; d.mipmapLevelCount = 1; break;
+         // Cube textures are created as 6-layer 2D arrays and sampled through cube / cube array views made by tex_fit: Metal only allows cube array views of a 2D array base texture (not of a cube base).
+         // The Legend of Zelda: Breath of the Wild has 1512 shaders that sample the environment light probes as a cube array while a single cube texture is bound (texture ID 1064 onwards): with mismatched types the reads are undefined, and every lit surface came out black
+         case 8: d.textureType = MTLTextureType2DArray; d.arrayLength = 6; break;
+@@ -3742,6 +3765,40 @@ static id<MTLRenderCommandEncoder> rp_begin_ex_(int clear_only) {
+         g_pass.hd = dt && dt.pixelFormat != MTLPixelFormatStencil8; g_pass.hs = stt != nil;
+         g_pass.dfmt = g_pass.hd ? (uint32_t)dt.pixelFormat : 0; g_pass.sfmt = stt ? (uint32_t)stt.pixelFormat : 0;
+         if (dt || stt) g_pass.samples = (uint32_t)(dt ? dt : stt).sampleCount;
++        if (DM_GAME_PROGRAM_ID == 0x0100B5B01AC50000ull) {
++            // LTU-MSAA-v1: one rasterSampleCount per pipeline; a pass whose attachments
++            // disagree in sample counts is unrepresentable and its first draw faults the
++            // GPU (the pipeline resolves samples the mismatched attachment cannot hold).
++            // Keep the largest attachment group (colors win ties) and drop the rest.
++            unsigned dsc0 = dt ? (unsigned)dt.sampleCount : (stt ? (unsigned)stt.sampleCount : 0);
++            unsigned keep = 0, bad = 0;
++            for (int ai = 0; ai < physical_colors && ai < 8 && !keep; ai++)
++                if (pd.colorAttachments[ai].texture) keep = (unsigned)pd.colorAttachments[ai].texture.sampleCount;
++            if (!keep) keep = dsc0;
++            for (int ai = 0; ai < physical_colors && ai < 8; ai++) {
++                id<MTLTexture> at = pd.colorAttachments[ai].texture;
++                if (at && (unsigned)at.sampleCount != keep) {
++                    pd.colorAttachments[ai].texture = nil; pd.colorAttachments[ai].loadAction = MTLLoadActionDontCare;
++                    g_pass.cfmt[ai] = 0; bad++;
++                }
++            }
++            if (dt && (unsigned)dt.sampleCount != keep) {
++                pd.depthAttachment.texture = nil; pd.depthAttachment.loadAction = MTLLoadActionDontCare;
++                dt = nil; g_pass.hd = 0; g_pass.dfmt = 0; bad++;
++            }
++            if (stt && (unsigned)stt.sampleCount != keep) {
++                pd.stencilAttachment.texture = nil; pd.stencilAttachment.loadAction = MTLLoadActionDontCare;
++                stt = nil; g_pass.hs = 0; g_pass.sfmt = 0; bad++;
++            }
++            g_pass.samples = keep;
++            if (bad || keep > 1) {
++                static _Atomic unsigned reports;
++                if (atomic_fetch_add_explicit(&reports, 1, memory_order_relaxed) < 16)
++                    MLOG("[LTU-MSAA-v1] pass keep=%u dropped=%u colors=%u depth=%u stencil=%u", keep, bad,
++                         (unsigned)(pd.colorAttachments[0].texture ? pd.colorAttachments[0].texture.sampleCount : 0),
++                         (unsigned)(dt ? dt.sampleCount : 0), (unsigned)(stt ? stt.sampleCount : 0));
++            }
++        }
+         pass_dims(pd, (NSUInteger)physical_colors, &g_pass.tw, &g_pass.th);
+         if (rt_range_on()) { g_pass.reg_gen = reg0; g_pass.ser_gen = ser0; }
+         if (rt_range_on()) { g_pass.range_dirty=dirty0; g_pass.range_color=pd.colorAttachments[0].texture; g_pass.range_depth=pd.depthAttachment.texture; }

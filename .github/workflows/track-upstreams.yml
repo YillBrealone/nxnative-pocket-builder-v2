@@ -107,16 +107,36 @@ jobs:
             --write
 
       - name: Validate candidate with L0 preflight
+        id: validate
         if: steps.track.outputs.changed == 'true'
         run: |
+          set -euo pipefail
+          # Our own consistency stays fatal; the engine-side port checks answer "is this candidate
+          # ready to propose?" — upstream moving out from under our editor patch is the tracker's
+          # normal detection, not an error, so it warns and suppresses the PR instead of going red.
           python3 tools/preflight.py
+          READY=true
+          port_check() {
+            local out
+            if ! out="$(python3 tools/apply_touch_editor.py --engine-dir "$1" --variant "$2" --check 2>&1)"; then
+              READY=false
+              echo "::warning title=Candidate not ready::the Touch Controls Editor patch does not apply to ${{ steps.track.outputs.new_sha }} — it needs a port to the new upstream first. No candidate PR was opened."
+              echo "$out" | head -15
+              return 0
+            fi
+            if ! out="$(python3 tools/apply_pocket_upgrades.py --engine-dir "$1" --no-romfs-hook 2>&1)"; then
+              READY=false
+              echo "::warning title=Candidate not ready::the pocket-upgrades patches do not apply to ${{ steps.track.outputs.new_sha }} — they need a port to the new upstream first. No candidate PR was opened."
+              echo "$out" | head -15
+              return 0
+            fi
+          }
           if [[ "${{ matrix.track }}" == "nx2apple" ]]; then
             echo "Verifying Touch Controls Editor patch clean applicability on new NX2Apple pin..."
             git clone --depth=1 "https://github.com/LNPANDY/NX2Apple.git" /tmp/nx2-verify
             git -C /tmp/nx2-verify checkout -q "${{ steps.track.outputs.new_sha }}"
             (cd /tmp/nx2-verify && python3 tools/engine.py sync)
-            python3 tools/apply_touch_editor.py --engine-dir /tmp/nx2-verify/engine --variant nx2apple --check
-            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/nx2-verify/engine --no-romfs-hook
+            port_check /tmp/nx2-verify/engine nx2apple
             rm -rf /tmp/nx2-verify
           fi
           if [[ "${{ matrix.track }}" == "compat" ]]; then
@@ -125,13 +145,13 @@ jobs:
             git -C /tmp/compat-heal-verify remote add origin "https://github.com/widmonstertony/nxnative.git"
             git -C /tmp/compat-heal-verify fetch --depth=1 -q origin "${{ steps.track.outputs.new_sha }}"
             git -C /tmp/compat-heal-verify checkout -q FETCH_HEAD
-            python3 tools/apply_touch_editor.py --engine-dir /tmp/compat-heal-verify --variant auto --check
-            python3 tools/apply_pocket_upgrades.py --engine-dir /tmp/compat-heal-verify --no-romfs-hook
+            port_check /tmp/compat-heal-verify auto
             rm -rf /tmp/compat-heal-verify
           fi
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
 
       - name: Open or update candidate pull request (manual review required)
-        if: steps.track.outputs.changed == 'true'
+        if: steps.track.outputs.changed == 'true' && steps.validate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.UPSTREAM_TRACK_TOKEN || secrets.GITHUB_TOKEN }}
           TRACK_TOKEN_SET: ${{ secrets.UPSTREAM_TRACK_TOKEN != '' }}
@@ -210,18 +230,23 @@ jobs:
           3. **Manual review**: Merge manually once satisfied.
           EOF
 
-          EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')"
+          BODY="$(cat "$BODY_FILE")"
+          # Plain REST, not `gh pr ...`: gh's pr commands answer GraphQL queries that read the
+          # viewer's login, which needs the `read:org` scope a repo+workflow token (rightly) lacks.
+          # The REST pulls endpoints need only the token's own scopes.
+          EXISTING_PR="$(gh api "repos/${GITHUB_REPOSITORY}/pulls?head=${GITHUB_REPOSITORY%/*}:${BRANCH}&base=main&state=open" --jq '.[0].number // empty')"
           if [[ -n "$EXISTING_PR" ]]; then
-            run_step "updating candidate PR #${EXISTING_PR}" gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file "$BODY_FILE"
+            run_step "updating candidate PR #${EXISTING_PR}" gh api --method PATCH "repos/${GITHUB_REPOSITORY}/pulls/${EXISTING_PR}" -f title="$TITLE" -f body="$BODY"
             echo "Updated existing candidate PR #${EXISTING_PR}."
-          elif ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE" >> "$LOG" 2>&1; then
-            if grep -qi "not permitted to create or approve pull requests" "$LOG"; then
-              echo "::error title=GitHub Actions may not open pull requests::the pin is pushed to ${BRANCH}, but the repository does not allow GitHub Actions to create pull requests, so no PR was opened. Enable Settings > Actions > General > Workflow permissions > 'Allow GitHub Actions to create and approve pull requests', or open the PR by hand."
-              echo "::notice title=Open the candidate PR by hand::https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
-            else
-              echo "::error::gh pr create failed for ${BRANCH}"
-              emit_tail
-            fi
+          elif ! gh api --method POST "repos/${GITHUB_REPOSITORY}/pulls" -f head="$BRANCH" -f base=main -f title="$TITLE" -f body="$BODY" >> "$LOG" 2>&1; then
+            echo "::error::creating the candidate PR for ${BRANCH} failed"
+            echo "::notice title=Open the candidate PR by hand::https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+            emit_tail
             exit 1
           fi
           rm -f "$BODY_FILE"
+
+      - name: Candidate withheld (needs a port first)
+        if: steps.track.outputs.changed == 'true' && steps.validate.outputs.ready != 'true'
+        run: |
+          echo "::notice title=Candidate withheld::upstream moved to ${{ steps.track.outputs.new_sha }} but our patch set needs a port to it first; the pin stays unchanged and no PR was opened (see the warning above)."

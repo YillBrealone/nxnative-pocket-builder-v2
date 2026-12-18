@@ -1,0 +1,45 @@
+  +010 14342e0c b #0xd0b840                              -
+  +014 14342e13 b #0xd0b860                              -
+  +018 14342e1a b #0xd0b880                              -
+  +01c 14342e21 b #0xd0b8a0                              -
+  +020 14342e28 b #0xd0b8c0                              -
+  +024 14342e2f b #0xd0b8e0                              -
+  +028 14342e36 b #0xd0b900                              -
+  +02c 14342e3d b #0xd0b920                              -
+  +030 14342e44 b #0xd0b940                              -
+  +034 14342e4b b #0xd0b960                              -
+  +038 14342e52 b #0xd0b980                              -
+  +03c 14342e59 b #0xd0b9a0                              -
+  +040 14342e60 b #0xd0b9c0                              -
+  +044 14342e67 b #0xd0b9e0                              -
+  +048 14342e6e b #0xd0ba00                              -
+  +04c 14342e75 b #0xd0ba20                              -
+  +050 14342e7c b #0xd0ba40                              -
+  +054 14342e83 b #0xd0ba60                              -
+  +058 14342e8a b #0xd0ba80                              -
+
+== every sdk.patched.bin under the runner temp ==
+stat: illegal option -- c
+usage: stat [-FLnq] [-f format | -l | -r | -s | -x] [-t timefmt] [file ...]
+--- /Users/runner/work/_temp/GameFiles/0100B5B01AC50000_build/patched_v655360/sdk.patched.bin ( bytes)
+00000000: 0100 0000 1c30 6600 5030 6600 0000 0000  .....0f.P0f.....
+00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+== generated embed assembly ==
+== provisional profile patches ==
+profile file: none
+== app binary: __dmsdkimg section ==
+app binary: /tmp/ipa_x/Payload/DmIOS.app/DmIOS
+section offset 122830848 size 0x0000000000d08000
+00000000: f02d 3414 f72d 3414 fe2d 3414 052e 3414  .-4..-4..-4...4.
+00000010: 0c2e 3414 132e 3414 1a2e 3414 212e 3414  ..4...4...4.!.4.
+-- engine nso_code.py has header guard: True
+## module sdk (/tmp/sdk_sect.bin, 13664256 bytes)
+== sdk raw bytes: image 0xd08000 bytes
++4 names MOD0 at 0x14342df7 (OUT OF RANGE)
+MOD0 magic at that offset: NOT MOD0
+"MOD0" byte occurrences in image: 1
+head words (offset hex value disasm flags):
+  +000 14342df0 b #0xd0b7c0                              -
+  +004 14342df7 b #0xd0b7e0                              -
+  +008 14342dfe b #0xd0b800                              -
+  +00c 14342e05 b #0xd0b820                              -

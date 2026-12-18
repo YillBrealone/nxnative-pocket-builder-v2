@@ -1,0 +1,130 @@
+--- a/dm/ios/tools/export_nonpoint_sources.py
++++ b/dm/ios/tools/export_nonpoint_sources.py
+@@ -90,7 +90,9 @@ def export(cache: Path, libraries: Path, output: Path, chain: str) -> int:
+             "source_sha256": hashlib.sha256(data).hexdigest(),
+             "library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+         }
+-        shutil.copyfile(source, output / source.name)
++        # shutil.copyfile reads the folder path itself; the source can live in the packed image,
++        # and these are the bytes whose digest the record names
++        (output / source.name).write_bytes(data)
+     manifest = {"schema": 1, "chain": chain, "shaders": records,
+                 "fragment_depth_outputs": depth_outputs, "fragment_dual_sources": dual_sources}
+     (output / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
+--- a/dm/ios/tools/prepare_legacy_resources.py
++++ b/dm/ios/tools/prepare_legacy_resources.py
+@@ -7,6 +7,7 @@ remain explicit failures; no game shader is silently removed or relabelled.
+ import argparse
+ import importlib.util
+ import hashlib
++import io
+ import json
+ import os
+ from pathlib import Path
+@@ -22,6 +23,95 @@ def module(tools, name):
+     return mod
+ 
+ 
++class Sources:
++    """A library folder's files with the packed image beside it.
++
++    dmsh_build.py publishes a finished library as one image (b-<chain>.img) and the folder goes,
++    while the companion tools here read plain paths from the folder era. Each read falls through to
++    the image (dm/tools/shader_lib.py's state table: a file comes from the folder first), and writes
++    and new folders stay in the folder beside the image, where the packer finds the companions.
++    """
++
++    def __init__(self, root, image=None):
++        self.root = Path(root)
++        self.image = image
++
++    def __truediv__(self, name):
++        root, image = self.root, self.image
++        for part in str(name).split('/'):
++            if part and part != '.':
++                root = root / part
++                image = image / part if image is not None else None
++        return Sources(root, image)
++
++    def __fspath__(self):
++        return os.fspath(self.root)
++
++    def __lt__(self, other):
++        return str(self.root) < str(other.root)
++
++    @property
++    def name(self):
++        return self.root.name
++
++    @property
++    def stem(self):
++        return self.root.stem
++
++    @property
++    def parent(self):
++        return Sources(self.root.parent, self.image.parent if self.image is not None else None)
++
++    def resolve(self):
++        return self.root.resolve()
++
++    def _file(self):
++        return self.root if self.root.is_file() else self.image
++
++    def is_file(self):
++        source = self._file()
++        return source is not None and source.is_file()
++
++    def read_bytes(self):
++        source = self._file()
++        if source is None or not source.is_file():
++            raise FileNotFoundError(self.root)
++        return source.read_bytes()
++
++    def read_text(self, *args, **kwargs):
++        source = self._file()
++        if source is None or not source.is_file():
++            raise FileNotFoundError(self.root)
++        return source.read_text(*args, **kwargs)
++
++    def open(self, mode='r', *args, **kwargs):
++        if any(c in mode for c in 'wxa+'):
++            return self.root.open(mode, *args, **kwargs)
++        return io.BytesIO(self.read_bytes())   # readinto() for hashlib.file_digest
++
++    def mkdir(self, *args, **kwargs):
++        return self.root.mkdir(*args, **kwargs)
++
++    def write_bytes(self, data):
++        return self.root.write_bytes(data)
++
++    def write_text(self, data, *args, **kwargs):
++        return self.root.write_text(data, *args, **kwargs)
++
++    def glob(self, pattern):
++        names = {}
++        for source in (self.root, self.image):
++            if source is None:
++                continue
++            try:
++                hits = list(source.glob(pattern))
++            except (OSError, ValueError):
++                continue
++            for hit in hits:
++                names[hit.name] = None
++        return [self / name for name in sorted(names)]
++
++
+ def prepare(source, cache, libraries, report):
+     tools = source / 'dm/ios/tools'
+     match = re.search(r'#define DMSH_CHAIN "([a-f0-9]+)"',
+@@ -31,6 +121,10 @@ def prepare(source, cache, libraries, report):
+     chain = match.group(1)
+     if cache.name != 'b-' + chain or libraries.name != 'b-' + chain:
+         raise ValueError('Cache, library and host chains must agree')
++    # The libraries are packed images beside their folders; the tools above read either form.
++    shader_lib = module(source / 'dm/tools', 'shader_lib')
++    cache = Sources(cache, shader_lib.view(cache))
++    libraries = Sources(libraries, shader_lib.view(libraries))
+     target = os.environ.get('DM_LEGACY_TARGET', 'a10x')
+     if target not in ('a10x', 'm2'):
+         raise ValueError('Unknown legacy resource target: ' + target)

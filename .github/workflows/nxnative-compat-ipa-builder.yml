@@ -76,6 +76,11 @@ on:
         required: false
         type: string
         default: ""
+      debug_modules:
+        description: "Dump per-module head/MOD0 facts before and after the rewrite (diagnostics; pairs with Survey Only)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -131,7 +136,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: widmonstertony/nxnative
-          ref: 117bfe2bc5e858e1d6d9f899b84b7600577c565d
+          ref: 4bb2f47f9a2994b3cef1e0187f089504378c6b41
           path: compat-repo
           persist-credentials: false
 
@@ -166,7 +171,8 @@ jobs:
           else
             python "$PB_ROOT/tools/ci_helpers.py" export-classic-compat \
               --repo-dir "$PWD/compat-repo" \
-              --out-dir "$RUNNER_TEMP/tonton-classic-cache"
+              --out-dir "$RUNNER_TEMP/tonton-classic-cache" \
+              --classic-pin 4bb2f47f9a2994b3cef1e0187f089504378c6b41
             CLASSIC_DIR="$(find "$RUNNER_TEMP/tonton-classic-cache" -maxdepth 1 -type d -name 'classic-*' -print -quit)"
             ln -s "$CLASSIC_DIR" "$PWD/engine-src"
             echo "SELECTED_RENDERER=legacy" >> "$GITHUB_ENV"
@@ -174,11 +180,82 @@ jobs:
 
           python "$PB_ROOT/tools/apply_pocket_upgrades.py" --engine-dir "$PWD/engine-src"
 
+          # Two classic-pin hardenings are required for Lucky Tower Ultimate to boot at all:
+          # parse_dynamic must survive an sdk whose head does not carry the MOD0 pointer (the
+          # game's sdk image begins with branch stubs; without the bound-and-repair fix the boot
+          # dies at parse_dynamic+0x30 and the app never launches), and the module head words
+          # must survive every rewriter code scan. Fail the build here rather than ship a
+          # doomed IPA.
+          python - "$PWD/engine-src" "$PB_ROOT" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(sys.argv[2]) / "tools"))
+          import classic_pin_overlay as cpo
+          engine = Path(sys.argv[1])
+          for fn in (cpo.restore_loader_mod0_scan, cpo.restore_rewriter_header_guard):
+              written = fn(engine)
+              print("classic pin guard:", fn.__name__, "->",
+                    ", ".join(str(p) for p in written) or "already present")
+          PY
+
+      - name: "Debug: assembler self-test for pure_instructions incbin sections"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/asmtest && cd /tmp/asmtest
+          python3 -c "open('blob.bin','wb').write(bytes(range(256))*16)"
+          cat > t.S <<'EOF'
+          // test
+              .section __TEXT,__dmTESTimg,regular,pure_instructions
+              .p2align 14
+              .incbin "/tmp/asmtest/blob.bin", 0x0, 0x800
+              .p2align 14
+              .section __DMTESTW,__img
+              .p2align 14
+              .incbin "/tmp/asmtest/blob.bin", 0x0, 0x400
+              .p2align 14
+          EOF
+          {
+            xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -c t.S -o t.o 2>&1 | head -5
+            cat > m.c <<'EOF'
+          int dm_probe_mark = 1;
+          EOF
+            xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -dynamiclib m.c t.o -Wl,-segprot,__TEXT,rwx,rx -Wl,-segprot,__DMTESTW,rw,rw -o t.dylib 2>&1 | head -5
+            echo "== t.dylib __dmTESTimg =="
+            DOFF=$(otool -l t.dylib | awk '/sectname __dmTESTimg/{f=1} f && /offset/{print $2; exit}')
+            DSIZE=$(otool -l t.dylib | awk '/sectname __dmTESTimg/{f=1} f && / size/{print $2; exit}')
+            echo "dylib section offset $DOFF size $DSIZE"
+            dd if=t.dylib bs=1 skip=$((DOFF)) count=32 2>/dev/null | xxd
+            echo "== t.o sections =="
+            otool -l t.o | awk '/sectname/{s=$2} /addr|size|offset/{print s, $0}' | head -12
+            echo "== first 32 of __dmTESTimg =="
+            OFF=$(otool -l t.o | awk '/sectname __dmTESTimg/{f=1} f && /offset/{print $2; exit}')
+            SIZE=$(otool -l t.o | awk '/sectname __dmTESTimg/{f=1} f && / size/{print $2; exit}')
+            echo "offset $OFF size $SIZE"
+            dd if=t.o bs=1 skip=$((OFF)) count=32 2>/dev/null | xxd
+          } > asmtest.txt 2>&1 || true
+          python3 - asmtest.txt <<'PYEOF'
+          import sys
+          data = open(sys.argv[1]).read().replace('\r', '')
+          enc = data.replace('%', '%25').replace('\n', '%0A')
+          print("::notice title=assembler self-test::" + enc)
+          PYEOF
+          true
+
       - name: Apply Touch Controls Layout Editor
         if: inputs.controls_editor
         shell: bash
         run: |
           set -euo pipefail
+          # The iOS 26 (metal4) patch set is not yet rebased onto the 2026-12-11 engine pin, which
+          # rewrote GameMenu.swift and replaced dm_pad_layout* with dm_pad_custom_*. Fail loudly rather
+          # than silently shipping a build with no layout editor. The iOS 16/17 Classic path (the A12Z
+          # build) rebases cleanly and is unaffected.
+          if [[ "$SELECTED_RENDERER" == "metal4" ]]; then
+            echo "::error::The Touch Controls Layout Editor has no rebased patch for the iOS 26 renderer (pin 4bb2f47f). Rebase compat-modern.patch before enabling controls_editor with minimum_ios=26.0."
+            exit 1
+          fi
           python pb-v2/tools/apply_touch_editor.py --engine-dir engine-src --variant auto
 
       - name: Prepare Python download cache key
@@ -308,6 +385,56 @@ jobs:
             [[ -n "$SURVEY_FILE" && -f "$SURVEY_FILE" ]] && cat "$SURVEY_FILE"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: "Debug: dump module head and MOD0 facts (sdk)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          M=sdk
+          EXEFS=""
+          while IFS= read -r d; do
+            if [[ -f "$d/$M" ]]; then EXEFS="$d"; break; fi
+          done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
+          echo "ExeFS dir: ${EXEFS:-none}"
+          if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
+          PROF="$(find "$RUNNER_TEMP/GameFiles" -name patches.py -print -quit 2>/dev/null || true)"
+          if [[ -n "$PROF" ]]; then PROF="$(dirname "$PROF")"; else PROF=""; fi
+          echo "profile dir: ${PROF:-none}"
+          find "$RUNNER_TEMP/GameFiles" -name patches.py -o -name game.tsv 2>/dev/null | head -5
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite --profile "$PROF" > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            echo "::notice title=module debug $M::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+          done
+          true
+
+      - name: "Debug: dump module head and MOD0 facts (subsdk0)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          M=subsdk0
+          EXEFS=""
+          while IFS= read -r d; do
+            if [[ -f "$d/$M" ]]; then EXEFS="$d"; break; fi
+          done < <(find "$RUNNER_TEMP/GameFiles" -type d -name ExeFS 2>/dev/null)
+          echo "ExeFS dir: ${EXEFS:-none}"
+          if [[ -z "$EXEFS" ]]; then echo "::notice title=module debug::no ExeFS with $M found under GameFiles"; exit 0; fi
+          PROF="$(find "$RUNNER_TEMP/GameFiles" -name patches.py -print -quit 2>/dev/null || true)"
+          if [[ -n "$PROF" ]]; then PROF="$(dirname "$PROF")"; else PROF=""; fi
+          echo "profile dir: ${PROF:-none}"
+          find "$RUNNER_TEMP/GameFiles" -name patches.py -o -name game.tsv 2>/dev/null | head -5
+          python pb-v2/tools/inspect_module.py --engine-dir engine-src --name "$M" --in "$EXEFS/$M" --rewrite --profile "$PROF" > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            echo "::notice title=module debug $M::$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$part" | tr '\n' '\001' | sed 's/\001/%0A/g')" || true
+          done
+          true
+
       - name: Prepare shader toolchain lock and optional cache key
         if: inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
         shell: bash
@@ -408,6 +535,29 @@ jobs:
           [[ -n "${LANG_INPUT// /}" ]] && BUILD_ARGS+=(-l "${LANG_INPUT// /}")
           if [[ "$SHOW_FPS_INPUT" == "false" ]]; then BUILD_ARGS+=(--no-show-fps); else BUILD_ARGS+=(--show-fps); fi
 
+          # A12Z GPU fault isolation, exactly as the pocket-builder reference does its legacy
+          # (Metal 3 + BC fallback) builds: the legacy renderer hands submissions to the GPU in
+          # segments (DM_NVN_CUT, default 64 draws per segment), and on the A12Z that segmented
+          # buffer is what page-faults at the first real passes ("the last run faulted in a
+          # segmented command buffer" - the reference's own note). Bake DM_NVN_CUT=0 into the
+          # app environment so each submission stays whole; DM_NVN_PASSDUMP rides along so the
+          # fault frame's pass/binding state lands in the device log when needed. DM_RES_CHECK=1
+          # makes the renderer name any texture/buffer the shader reads through the argument
+          # block that is not in its residency set (the leading page-fault suspect class), and
+          # DM_NVN_TEXINFO=1920x1080 logs storage/pool/layout details of exactly the render
+          # targets the faulting passes sample. Both are first-40 diagnostics, cheap to keep on.
+          if [[ "$SELECTED_RENDERER" == "legacy" ]]; then
+            HELP_TEXT="$(python scripts/build_ipa_from_nsp.py --help 2>&1 || true)"
+            if ! grep -q -- "--env-file" <<< "$HELP_TEXT"; then
+              echo "::error::A12Z GPU fault isolation requires this engine to support --env-file."
+              exit 1
+            fi
+            GPU_DIAG_ENV="$RUNNER_TEMP/nxnative-a12z-gpu-diagnostic.env"
+            printf 'DM_NVN_CUT=0\nDM_NVN_PASSDUMP=every:300\nDM_FPS_TARGET=30\nDM_RES_CHECK=1\nDM_NVN_TEXINFO=1920x1080\n' > "$GPU_DIAG_ENV"
+            BUILD_ARGS+=(--env-file "$GPU_DIAG_ENV")
+            echo "A12Z GPU fault isolation: DM_NVN_CUT=0; pass/binding dump of the recorded frame via DM_NVN_PASSDUMP; frame cap DM_FPS_TARGET=30; residency gaps DM_RES_CHECK=1; faulting-size texture detail DM_NVN_TEXINFO=1920x1080."
+          fi
+
           GAME_KB=$(du -sk "$GAME_DIR" 2>/dev/null | awk '{print $1}')
           GAME_BYTES=$(( ${GAME_KB:-0} * 1024 ))
           AVAIL_BYTES=$(( $(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}') * 1024 ))
@@ -454,7 +604,22 @@ jobs:
                 # (rewrite_main.log for the NSO rewriter, extract_*.log, dmsh_build.log, ...): the newest two
                 # by name, with the lines that carry the reason.
                 if [[ -n "${BUILD_DIR:-}" && -d "$BUILD_DIR/logs" ]]; then
-                  for lf in $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null | head -n 2); do
+                  # The shader step's log is usually the reason (it runs before build_ipa.sh and its
+                  # failure leaves no Xcode log): give it a slot of its own, then the newest other log.
+                  CHOSEN=()
+                  [[ -f "$BUILD_DIR/logs/dmsh_build.log" ]] && CHOSEN+=("$BUILD_DIR/logs/dmsh_build.log")
+                  for lf in $(ls -t "$BUILD_DIR"/logs/*.log 2>/dev/null); do
+                    [[ "$(basename "$lf")" == dmsh_build.log ]] && continue
+                    CHOSEN+=("$lf"); (( ${#CHOSEN[@]} >= 3 )) && break
+                  done
+                  for lf in "${CHOSEN[@]}"; do
+                    if [[ "$(basename "$lf")" == dmsh_build.log ]]; then
+                      # The compiler's own error lines are the diagnosis (source:line: error: ...); the
+                      # reason lines below only summarize them ("2 errors generated").
+                      { grep -a 'error:' "$lf" 2>/dev/null || true; } | head -n 3 | tr -d '\r' | cut -c1-360 | while IFS= read -r eline; do
+                        echo "::error::dmsh_compile: ${eline}"
+                      done
+                    fi
                     reason="$({ grep -a -E '\[RED\]|rror|assert|mismatch|Traceback|No such' "$lf" 2>/dev/null || true; } | tail -n 2 | tr -d '\r' | cut -c1-260 | paste -sd' | ' -)"
                     if [[ -n "$reason" ]]; then echo "::error::$(basename "$lf"): ${reason}"; fi
                   done
@@ -493,6 +658,154 @@ jobs:
         shell: bash
         run: |
           python pb-v2/tools/ci_helpers.py upload-gofile --file "$RUNNER_TEMP/$IPA_FILENAME" --label "IPA"
+
+      - name: "Debug: probe staged bin and assembler objects"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            BD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build"
+            PS="$(find "$BD" -name 'sdk.patched.bin' -print -quit 2>/dev/null || true)"
+            echo "staged bin now: ${PS:-none}"
+            if [[ -n "$PS" ]]; then shasum "$PS"; head -c 32 "$PS" | xxd; fi
+            echo "== embed.S.o hunt (incl. home) =="
+            while IFS= read -r O; do
+              [ -f "$O" ] || continue
+              echo "--- $O"
+              OFF=$(otool -l "$O" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
+              SIZE=$(otool -l "$O" | awk '/sectname __dmsdkimg/{f=1} f && / size/{print $2; exit}')
+              echo "section offset $OFF size $SIZE"
+              if [[ -n "$OFF" && -n "$SIZE" ]]; then
+                dd if="$O" bs=1 skip=$((OFF)) count=32 2>/dev/null | xxd
+              fi
+            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$HOME" -iname '*embed*.o' 2>/dev/null | head -3)
+            echo "== intermediates tree =="
+            DD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build/build/ios/pkg/dd"
+            echo "dd: $DD"
+            ls "$DD/Build/Intermediates.noindex" 2>/dev/null | head -5
+            find "$DD" -name '*.o' 2>/dev/null | head -8
+            find "$RUNNER_TEMP/GameFiles" -name '*.o' 2>/dev/null | head -8
+            echo "== mtimes =="
+            for F in "$PS" "$RUNNER_TEMP/tonton-classic-cache/classic-4bb2f47f9a29-v8/dm/ios/Gen/embed.S"; do
+              [ -f "$F" ] && stat -f '%m %z %N' "$F"
+            done
+            find "$HOME" -iname '*embed*.o' -exec stat -f '%m %z %N' {} + 2>/dev/null | head -3
+            echo "== gates/obs tables =="
+            for T in gates obs; do
+              GT="$(find "$BD" -name "sdk.$T.tsv" -print -quit 2>/dev/null || true)"
+              if [[ -n "$GT" ]]; then echo "--- $GT"; head -8 "$GT"; fi
+            done
+          } > probe.txt 2>&1 || true
+          wc -l probe.txt
+          mkdir -p parts2 && rm -f parts2/probe.part.* && split -l 25 probe.txt parts2/probe.part. || true
+          for part in parts2/probe.part.??; do
+            [ -f "$part" ] || continue
+            python3 - "$part" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1]).read().replace('\r', '')
+          enc = data.replace('%', '%25').replace('\n', '%0A')
+          print("::notice title=module debug probe::" + enc)
+          PYEOF
+            true
+          done
+          true
+
+      - name: "Debug: inspect built module artifacts (sdk)"
+        if: inputs.debug_modules
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            echo "== every sdk.patched.bin under the runner temp =="
+            while IFS= read -r P; do
+              [ -f "$P" ] || continue
+              echo "--- $P ($(stat -c %s "$P") bytes)"
+              head -c 32 "$P" | xxd
+            done < <(find "$RUNNER_TEMP" -name 'sdk.patched.bin' 2>/dev/null)
+            echo "== generated embed assembly =="
+            while IFS= read -r SF; do
+              [ -f "$SF" ] || continue
+              echo "--- $SF"
+              head -30 "$SF"
+            done < <(find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" -iname 'embed.s' 2>/dev/null | head -3)
+            echo "== fixups / changed / cuts for sdk =="
+            BD="$RUNNER_TEMP/GameFiles/${DETECTED_TITLE_ID:-0100B5B01AC50000}_build"
+            FX="$(find "$BD" -name 'sdk.fixups.tsv' -print -quit 2>/dev/null || true)"
+            echo "fixups: ${FX:-none}"
+            if [[ -n "$FX" ]]; then head -12 "$FX"; fi
+            CH="$(find "$BD" -name 'sdk.changed.tsv' -print -quit 2>/dev/null || true)"
+            if [[ -n "$CH" ]]; then echo "changed rows below 0x1000:"; awk -F '\t' 'NR==1 || $1+0 < 4096' "$CH" | head -12; fi
+            CT="$(find "$BD" -name 'sdk.cuts.tsv' -print -quit 2>/dev/null || true)"
+            if [[ -n "$CT" ]]; then echo "cuts:"; head -6 "$CT"; fi
+            echo "== app binary: __dmsdkimg section =="
+            IPA="$(ls "$RUNNER_TEMP"/*.ipa 2>/dev/null | head -1)"
+            if [[ -n "$IPA" ]]; then
+              rm -rf /tmp/ipa_x && mkdir -p /tmp/ipa_x
+              unzip -o -q "$IPA" 'Payload/*.app/*' -d /tmp/ipa_x 2>/dev/null || true
+              APP="$(find /tmp/ipa_x -type f -path '*.app/*' -size +1M -print -quit 2>/dev/null || true)"
+              echo "app binary: ${APP:-none}"
+              if [[ -n "$APP" ]]; then
+                OFF=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /offset/{print $2; exit}')
+                SIZE=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && / size/{print $2; exit}')
+                ADDR=$(otool -l "$APP" | awk '/sectname __dmsdkimg/{f=1} f && /addr/{print $2; exit}')
+                echo "section offset $OFF size $SIZE addr $ADDR"
+                echo "== symbols near the run targets (addr+0xd0b7c0 .. +0xd0bbc0) =="
+                if [[ -n "$ADDR" ]]; then
+                  python3 - "$APP" "$ADDR" <<'PYEOF'
+          import subprocess, sys
+          app, addr = sys.argv[1], int(sys.argv[2], 16)
+          lo, hi = addr + 0xd0b7c0, addr + 0xd0bbc0
+          out = subprocess.run(['nm', '-n', app], capture_output=True, text=True).stdout
+          hits = []
+          for line in out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3:
+                  try: a = int(parts[0], 16)
+                  except ValueError: continue
+                  if lo - 0x2000 <= a <= hi + 0x2000:
+                      hits.append((a, parts[1], parts[2]))
+          print('target-region hits:', len(hits))
+          for a, t, n in hits[:4]: print(hex(a), t, n)
+          print('== symbols at the run page itself ==')
+          for line in out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3:
+                  try: a = int(parts[0], 16)
+                  except ValueError: continue
+                  if addr - 0x1000 <= a <= addr + 0x5000:
+                      print(hex(a), parts[1], parts[2])
+          PYEOF
+                  echo "== otool section list around __dmsdkimg =="
+                  otool -l "$APP" | awk '/sectname/{print $2}' | head -24
+                fi
+                if [[ -n "$OFF" && -n "$SIZE" ]]; then
+                  dd if="$APP" of=/tmp/sdk_sect.bin bs=1 skip=$((OFF)) count=$((SIZE)) 2>/dev/null
+                  head -c 32 /tmp/sdk_sect.bin | xxd
+                  echo "bytes at section +0x4000:"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=16384 count=32 2>/dev/null | xxd
+                  echo "bytes at section +0x66301c (real MOD0 spot):"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=$((0x66301c)) count=16 2>/dev/null | xxd
+                  echo "bytes at section +0x80..+0x280 (rest of the run page):"
+                  dd if=/tmp/sdk_sect.bin bs=1 skip=128 count=512 2>/dev/null | xxd | head -18
+                  python pb-v2/tools/inspect_module.py --engine-dir engine-src --name sdk --in /tmp/sdk_sect.bin 2>&1 | head -30
+                fi
+              fi
+            fi
+          } > report.txt 2>&1 || true
+          wc -l report.txt
+          mkdir -p parts && rm -f parts/report.part.* && split -l 25 report.txt parts/report.part. || true
+          for part in parts/report.part.??; do
+            [ -f "$part" ] || continue
+            python3 - "$part" <<'PYEOF'
+          import sys
+          data = open(sys.argv[1]).read().replace('\r', '')
+          enc = data.replace('%', '%25').replace('\n', '%0A')
+          print("::notice title=module debug artifacts::" + enc)
+          PYEOF
+            true
+          done
+          true
 
       - name: Upload IPA artifact
         if: success() && inputs.build_mode != 'Survey Only (Fast 2-min compatibility check)'
